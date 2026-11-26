@@ -11606,6 +11606,8 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
       return row;
     };
     const render = (data) => {
+      // The accounts chats can run on: a signed-out default login is listed, not picked.
+      const live = data.accounts.filter((a) => !a.signedOut);
       // A sign-in whose browser was closed never ends by itself: Add account starts it again.
       add.lastChild.textContent = data.adding ? "Sign in again" : "Add account";
       const use = button("", "ag-pill", () => {
@@ -11618,17 +11620,17 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
         };
         openMenu(use, [
           { label: "Distribute", detail: "Spread new chats over the accounts", checked: data.use === "distribute", run: () => pick("distribute") },
-          ...data.accounts.map((a) => ({ label: a.email || "Account", detail: a.plan, checked: data.use === a.id, run: () => pick(a.id) })),
+          ...live.map((a) => ({ label: a.email || "Account", detail: a.plan, checked: data.use === a.id, run: () => pick(a.id) })),
         ], { width: 280 });
       });
-      const current = data.accounts.find((a) => a.id === data.use);
+      const current = live.find((a) => a.id === data.use);
       use.append(el("span", null, current ? current.email || "Account" : "Distribute"), icon("chevron", "ag-ico ag-chev-down"));
       const useRow = el("div", "setting-row");
       useRow.append(el("span", null, "Use"), use);
       // Which account the Claude Code CLI is signed in with: the default folder trades logins with the pick.
-      const own = data.accounts.find((a) => a.default);
+      const own = live.find((a) => a.default);
       const cli = button("", "ag-pill", () => {
-        openMenu(cli, data.accounts.map((a) => ({ label: a.email || "Account", detail: a.plan, checked: a.default, run: async () => {
+        openMenu(cli, live.map((a) => ({ label: a.email || "Account", detail: a.plan, checked: a.default, run: async () => {
           if (a.default) return;
           try {
             render(await api("PUT", "/claude/accounts/cli", { id: a.id }));
@@ -11651,6 +11653,13 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
         if (a.plan) head.append(el("span", "ag-tag", a.plan));
         if (a.default) head.append(el("span", "ag-muted", "Claude Code login"));
         head.append(el("span", "ag-grow"));
+        // The default login, signed out: kept as a row so the popup does not look empty. Log in under Claude in the agent settings.
+        if (a.signedOut) {
+          head.append(el("span", "ag-tag", "Signed out"));
+          row.append(head);
+          list.append(row);
+          continue;
+        }
         const out = button("Log out", "ag-btn small", async () => {
           out.disabled = true;
           try {
@@ -11674,7 +11683,7 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
         list.append(row);
       }
       const typing = codeField.contains(document.activeElement);
-      body.replaceChildren(useRow, ...(own && data.accounts.length > 1 ? [cliRow] : []), list);
+      body.replaceChildren(useRow, ...(own && live.length > 1 ? [cliRow] : []), list);
       if (!data.url) codeField.value = "";
       if (data.adding) {
         const hint = el("div", "ag-accounts-adding");

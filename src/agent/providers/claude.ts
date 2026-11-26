@@ -199,15 +199,15 @@ function stopChild(child: ChildProcess): void {
   }
 }
 
-/** Claude Code's /usage control request. The method name is still experimental in the SDK. */
-async function queryPlanUsage(q: Query): Promise<unknown | null> {
+/** Claude Code's /usage control request. The method name is still experimental in the SDK. dir: an added account's folder, for the log. */
+async function queryPlanUsage(q: Query, dir?: string): Promise<unknown | null> {
   const rec = q as unknown as Record<string, unknown>;
   const fn = rec.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET ?? rec.getUsage;
   if (typeof fn !== "function") return null;
   try {
     return await (fn as (opts?: { skipBehaviors?: boolean }) => Promise<unknown>).call(q, { skipBehaviors: true });
   } catch (err) {
-    log(`Claude usage fetch failed: ${(err as Error).message}`);
+    log(`Claude usage fetch failed${dir ? ` (${dir})` : ""}: ${(err as Error).message}`);
     return null;
   }
 }
@@ -267,6 +267,7 @@ export class ClaudeProvider implements AgentProvider {
     if (!value) return null;
     // Models listed while signed out have generic names ("Opus"); list them again once signed in.
     if (value.loggedIn && this.auth && !this.auth.value.loggedIn) this.modelCache = null;
+    if (this.auth && value.loggedIn !== this.auth.value.loggedIn) log(`Claude Code login: ${value.loggedIn ? "signed in" : "signed out"}`);
     this.auth = { at: Date.now(), value };
     return value;
   }
@@ -287,7 +288,10 @@ export class ClaudeProvider implements AgentProvider {
     let gotUrl: (url: string | null) => void = () => {};
     const printed = new Promise<string | null>((resolve) => (gotUrl = resolve));
     const login: Promise<void> = this.runLogin(undefined, abort.signal, options.remote ? { onChild: (child) => (this.loginChild = child), onUrl: gotUrl } : undefined)
-      .then(() => undefined, () => undefined)
+      .then((ok) => {
+        // Spares read the login when they started: one from before would run the next chat on the old, maybe dead, one.
+        if (ok) this.spares.dispose();
+      }, () => undefined)
       .finally(() => {
         gotUrl(null);
         if (this.login !== login) return;
@@ -652,9 +656,9 @@ export class ClaudeProvider implements AgentProvider {
       env: sdkEnv(dir) } });
     try {
       const source = await q.accountInfo().then(claudeBillingSource, () => ({}));
-      return { report: await queryPlanUsage(q), billingSource: source };
+      return { report: await queryPlanUsage(q, dir), billingSource: source };
     } catch (err) {
-      log(`Claude usage fetch failed: ${(err as Error).message}`);
+      log(`Claude usage fetch failed${dir ? ` (${dir})` : ""}: ${(err as Error).message}`);
       return null;
     } finally {
       clearTimeout(timer);

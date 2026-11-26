@@ -218,9 +218,11 @@ test("a signed-out default login's leftover email does not block adding that acc
       if (signedIn) {
         assert.match(p.lastError ?? "", /already signed in/);
         assert.equal(p.list().length, 1);
+        assert.deepEqual(p.rows(), p.list());
       } else {
         assert.equal(p.lastError, null);
         assert.deepEqual(p.list().map((a) => a.email), ["a@x"], "added; the signed-out default is not listed");
+        assert.deepEqual(p.rows().map((a) => [a.id, a.signedOut ?? false]), [["default", true], [p.ids()[0], false]], "the popup keeps it as a signed-out row");
       }
     }
   } finally {

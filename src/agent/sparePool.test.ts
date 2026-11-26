@@ -127,3 +127,17 @@ test("Cursor createSession leaves the spare when a different thread sends first"
   provider.dispose();
 });
 
+
+test("Claude login drops spares started on the old login, and a failed one keeps them", async () => {
+  for (const ok of [true, false]) {
+    const provider = new ClaudeProvider();
+    const internal = provider as unknown as { runLogin(): Promise<boolean>; login: Promise<void> | null };
+    internal.runLogin = async () => ok;
+    const spare = new FakeSession("th_a");
+    poolOf(provider).put("k", spare);
+    await provider.startLogin();
+    await internal.login;
+    assert.equal(spare.disposed, ok);
+    provider.dispose();
+  }
+});

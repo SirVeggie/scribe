@@ -43,6 +43,8 @@ export type AccountView = {
   plan?: string;
   weight: number;
   default: boolean;
+  /** The default login, signed out: shown in the accounts popup, never picked for a chat. */
+  signedOut?: true;
   limits?: PlanLimits;
 };
 
@@ -150,6 +152,17 @@ export class ClaudeAccountPool {
         ...(planLabel(a) ? { plan: planLabel(a) } : {}), ...(limits ? { limits: livePlanLimits(limits) } : {}) });
     }
     return rows;
+  }
+
+  /**
+   * The accounts popup's rows: list() with a signed-out default login kept as a row, so the popup
+   * says it is signed out instead of looking empty.
+   */
+  rows(): AccountView[] {
+    const rows = this.list();
+    if (this.deps.provider().signedIn() !== false) return rows;
+    const base = readAccountProfile(null);
+    return [{ id: DEFAULT_ACCOUNT, default: true, signedOut: true, weight: 0, ...(base.email ? { email: base.email } : {}) }, ...rows];
   }
 
   label(id: string | undefined): string {

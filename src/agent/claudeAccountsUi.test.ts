@@ -62,3 +62,46 @@ test("several Claude accounts: each account on hover, no average, and the limit 
     await browser.close();
   }
 });
+
+test("the accounts popup keeps a signed-out default login as a row, out of the pickers", async (t) => {
+  let browser;
+  try { browser = await launchChromium({ headless: true, args: [], purpose: "Claude accounts UI test" }); }
+  catch (error) {
+    if ((error as Error).message.includes("Could not launch")) return t.skip("no Chromium installed");
+    throw error;
+  }
+  try {
+    const page = await browser.newPage({ locale: "en-US" });
+    await page.route("http://accounts.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<main></main>" }));
+    await page.route("http://accounts.test/api/agent/claude/accounts", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({
+      use: "distribute", adding: false, error: null, accounts: [
+        { id: "default", default: true, signedOut: true, weight: 0, email: "one@example.invalid" },
+        { id: "acc_1", default: false, weight: 1, email: "two@example.invalid", plan: "Pro" },
+      ] }) }));
+    await page.goto("http://accounts.test/");
+    const code = fs.readFileSync(new URL("../../public/agent.js", import.meta.url), "utf8")
+      .replace(/  if \(document.readyState === "loading"\)[\s\S]*?else boot\(\);/, "  window.accountsTest = { openClaudeAccounts };");
+    await loadChatFixture(page, code);
+    await page.evaluate(() => (window as any).accountsTest.openClaudeAccounts());
+    await page.waitForSelector(".ag-account");
+    const result = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll(".ag-account")].map((r) => ({
+        text: r.textContent,
+        logOut: [...r.querySelectorAll("button")].some((b) => b.textContent === "Log out"),
+        meters: r.querySelectorAll(".ag-meter").length,
+      }));
+      const body = document.querySelector(".ag-accounts-body");
+      return { rows, body: body?.textContent, settingRows: body?.querySelectorAll(":scope > .setting-row").length };
+    });
+    assert.equal(result.rows.length, 2);
+    assert.match(result.rows[0].text, /one@example\.invalid.*Claude Code login.*Signed out/);
+    assert.equal(result.rows[0].logOut, false);
+    assert.equal(result.rows[0].meters, 0);
+    assert.equal(result.rows[1].logOut, true);
+    // The Claude Code picker needs a signed-in default; Use shows Distribute, not the signed-out login.
+    assert.equal(result.settingRows, 1);
+    assert.match(result.body ?? "", /^UseDistribute/);
+  } finally {
+    await browser.close();
+  }
+});
