@@ -15330,7 +15330,11 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
     },
   };
 
-  addEventListener("scribe:render", () => help.sync());
+  addEventListener("scribe:render", () => {
+    help.sync();
+    // Embedded sites don't work with the chat, so its hidden pill steps aside there; Ctrl K still opens it (#1095).
+    dock.root?.classList.toggle("embed-active", Boolean(activeTab()?.embedUrl));
+  });
 
   /** Fade a node out where it is, then drop it. */
   function fadeAway(node) {

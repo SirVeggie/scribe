@@ -5800,6 +5800,12 @@ span.ag-usage {
   transform: translate(-50%, 20px);
 }
 
+/* Hidden on an embedded site's tab, as if shown: no pill over the site (#1095). */
+.agent-dock.embed-active:not(.shown) .dock-handle {
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* ---------- modals ---------- */
 
 .ag-modal {
