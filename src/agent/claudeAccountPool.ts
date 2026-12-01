@@ -5,7 +5,7 @@ import { log } from "../log.js";
 import { claudeBillingSource, claudePlanSnapshot } from "./claudeUsage.js";
 import {
   DEFAULT_ACCOUNT, accountScore, accountsRoot, cleanAccountsState, combineLimits, pickAccount, planLabel, planWeight,
-  prepareProfile, readAccountProfile, removeProfile, swapLogin, type ClaudeAccount, type ClaudeAccountsState, type PickCandidate,
+  moveLogin, prepareProfile, readAccountProfile, removeProfile, swapLogin, type ClaudeAccount, type ClaudeAccountsState, type PickCandidate,
 } from "./claudeAccounts.js";
 import { livePlanLimits, nextRefreshAt } from "./planLimits.js";
 import { isPlainRecord, type PlanLimits, type Thread } from "./types.js";
@@ -31,6 +31,8 @@ export type PoolDeps = {
   running: (account: string) => number;
   /** Accounts, their usage or the pick changed. */
   changed: () => void;
+  /** A fresh sign-in replaced an account's login (#1096); DEFAULT_ACCOUNT: Claude Code's own. */
+  loginMoved?: (account: string) => void;
   /** A reading an account's server sent, for its 5-hour window start (#926). */
   observed?: (account: string, limits: PlanLimits) => void;
   /** No logins or usage reads (fake agents in tests). */
@@ -43,7 +45,7 @@ export type AccountView = {
   plan?: string;
   weight: number;
   default: boolean;
-  /** The default login, signed out: shown in the accounts popup, never picked for a chat. */
+  /** A login that is gone (the default's, or an added one's #1096): shown in the accounts popup, never picked for a chat. */
   signedOut?: true;
   limits?: PlanLimits;
 };
@@ -64,6 +66,8 @@ export class ClaudeAccountPool {
   private fetching = new Map<string, Promise<void>>();
   /** Each added account's last usage read; limits null when the read failed. */
   private reads = new Map<string, { at: number; limits: PlanLimits | null }>();
+  /** Added accounts whose login is gone (#1096): Claude Code signed them out, or a refresh failed. */
+  private loggedOut = new Set<string>();
   /** Accounts a chat hit the usage limit on, until the reset (#920): their last reading can still look roomy. */
   private limitedUntil = new Map<string, number>();
   /** An account being signed in: its id until the browser sign-in ends. */
@@ -122,7 +126,7 @@ export class ClaudeAccountPool {
   }
 
   private valid(id: string | undefined): id is string {
-    return id === DEFAULT_ACCOUNT ? this.deps.provider().signedIn() !== false : Boolean(this.account(id));
+    return id === DEFAULT_ACCOUNT ? this.deps.provider().signedIn() !== false : Boolean(id && this.account(id) && !this.loggedOut.has(id));
   }
 
   /** The environment a session on this account starts with. Refreshes the folder's shared files first. */
@@ -147,6 +151,7 @@ export class ClaudeAccountPool {
         ...(planLabel(base) ? { plan: planLabel(base) } : {}), ...(limits ? { limits: livePlanLimits(limits) } : {}) });
     }
     for (const a of this.state.accounts) {
+      if (this.loggedOut.has(a.id)) continue;
       const limits = this.limits[a.id];
       rows.push({ id: a.id, default: false, weight: planWeight(a), ...(a.email ? { email: a.email } : {}),
         ...(planLabel(a) ? { plan: planLabel(a) } : {}), ...(limits ? { limits: livePlanLimits(limits) } : {}) });
@@ -155,14 +160,51 @@ export class ClaudeAccountPool {
   }
 
   /**
-   * The accounts popup's rows: list() with a signed-out default login kept as a row, so the popup
-   * says it is signed out instead of looking empty.
+   * The accounts popup's rows: list() with signed-out logins kept as rows, so the popup says they
+   * are signed out (and offers to sign them in again) instead of dropping them.
    */
   rows(): AccountView[] {
-    const rows = this.list();
-    if (this.deps.provider().signedIn() !== false) return rows;
-    const base = readAccountProfile(null);
-    return [{ id: DEFAULT_ACCOUNT, default: true, signedOut: true, weight: 0, ...(base.email ? { email: base.email } : {}) }, ...rows];
+    const live = this.list();
+    const out = (id: string, email: string | undefined, def: boolean): AccountView => ({ id, default: def, signedOut: true, weight: 0, ...(email ? { email } : {}) });
+    const first = this.deps.provider().signedIn() === false ? out(DEFAULT_ACCOUNT, readAccountProfile(null).email, true) : live.find((r) => r.default);
+    const added = this.state.accounts.map((a) => (this.loggedOut.has(a.id) ? out(a.id, a.email, false) : live.find((r) => r.id === a.id)));
+    return [first, ...added].filter((r): r is AccountView => Boolean(r));
+  }
+
+  /** An added account signed in with the signed-out default login's email (#1096): its login can become the default's again. */
+  signedInTwin(): string | null {
+    if (this.deps.provider().signedIn() !== false) return null;
+    const email = readAccountProfile(null).email?.toLowerCase();
+    return (email && this.state.accounts.find((a) => !this.loggedOut.has(a.id) && a.email?.toLowerCase() === email)?.id) || null;
+  }
+
+  /**
+   * Make an added account's login Claude Code's own again and forget the account (#1096): for a
+   * signed-out default login whose account was added again. Returns its usage, now the default's.
+   * The caller checks that no chat runs on either.
+   */
+  adopt(id: string): PlanLimits | undefined {
+    const acc = this.account(id);
+    if (!acc?.dir) throw new Error("No such Claude account.");
+    moveLogin(acc.dir, null);
+    const theirs = this.limits[id];
+    if (this.state.use === id) this.state.use = DEFAULT_ACCOUNT;
+    removeProfile(acc.dir);
+    this.forget(id);
+    this.deps.loginMoved?.(DEFAULT_ACCOUNT);
+    return theirs;
+  }
+
+  /** Ask Claude Code whether an added account is still signed in (#1096): one that is not takes no chats. */
+  async checkLogin(id: string): Promise<void> {
+    const acc = this.account(id);
+    if (!acc?.dir || this.deps.offline) return;
+    const status = await this.deps.provider().accountStatus(acc.dir).catch(() => null);
+    if (!status || !this.account(id) || status.loggedIn !== this.loggedOut.has(id)) return;
+    if (status.loggedIn) this.loggedOut.delete(id);
+    else this.loggedOut.add(id);
+    log(`Claude account ${acc.email ?? id}: ${status.loggedIn ? "signed in" : "signed out"}`);
+    this.deps.changed();
   }
 
   label(id: string | undefined): string {
@@ -303,6 +345,8 @@ export class ClaudeAccountPool {
       const before = this.limits[id];
       const value = await this.deps.provider().fetchPlanUsage(dir).catch(() => null);
       if (!this.account(id)) return;
+      if (!value) await this.checkLogin(id);
+      else if (this.loggedOut.delete(id)) this.deps.changed();
       const wrapper = isPlainRecord(value) ? value : {};
       const parsed = claudePlanSnapshot(wrapper.report, claudeBillingSource(wrapper.billingSource), Date.now(), before);
       this.reads.set(id, { at: Date.now(), limits: value ? parsed : null });
@@ -344,8 +388,11 @@ export class ClaudeAccountPool {
    * browser does not end Claude Code's sign-in, so adding again replaces one still waiting.
    * remote: started from another device's UI (#1087), whose browser can't reach this machine's
    * callback: the sign-in page's URL shows there (addUrl) and its code comes back through pasteCode.
+   * into: a signed-out row signed in again (#1096), DEFAULT_ACCOUNT for Claude Code's own login. A
+   * plain add of a signed-out row's email goes there too, instead of making a second row for it.
    */
-  add(options: { remote?: boolean } = {}): void {
+  add(options: { remote?: boolean; into?: string } = {}): void {
+    if (options.into && options.into !== DEFAULT_ACCOUNT && !this.account(options.into)) throw new Error("No such Claude account.");
     this.cancelAdd();
     const abort = new AbortController();
     this.addAbort = abort;
@@ -372,12 +419,22 @@ export class ClaudeAccountPool {
           return;
         }
         const profile = readAccountProfile(dir);
-        // A signed-out default login keeps its email in .claude.json (#1084): it is not a sign-in to clash with.
-        const defaultEmail = provider.signedIn() !== false ? readAccountProfile(null).email : undefined;
-        const known = [defaultEmail, ...this.state.accounts.map((a) => a.email)].filter(Boolean);
-        if (profile.email && known.includes(profile.email)) {
+        const email = profile.email?.toLowerCase();
+        const same = (other: string | undefined) => Boolean(email && other?.toLowerCase() === email);
+        const defaultOut = provider.signedIn() === false;
+        const into = options.into ?? (defaultOut && same(readAccountProfile(null).email) ? DEFAULT_ACCOUNT
+          : this.state.accounts.find((a) => this.loggedOut.has(a.id) && same(a.email))?.id);
+        // A signed-out login keeps its email in .claude.json (#1084): it is not a sign-in to clash with.
+        const known = [defaultOut || into === DEFAULT_ACCOUNT ? undefined : readAccountProfile(null).email,
+          ...this.state.accounts.filter((a) => a.id !== into && !this.loggedOut.has(a.id)).map((a) => a.email)];
+        if (known.some(same)) {
           // Only the folder goes: logging this copy out could end the other login's session too.
           this.lastError = `${profile.email} is already signed in. Sign in with another Claude account.`;
+          removeProfile(dir);
+          return;
+        }
+        if (into) {
+          this.relogin(into, dir, profile);
           removeProfile(dir);
           return;
         }
@@ -402,6 +459,25 @@ export class ClaudeAccountPool {
         this.addRemote = false;
         this.deps.changed();
       });
+  }
+
+  /** A fresh sign-in (in its own folder) takes over a signed-out row's login (#1096). */
+  private relogin(id: string, dir: string, profile: Pick<ClaudeAccount, "email" | "orgName" | "plan" | "tier">): void {
+    if (id === DEFAULT_ACCOUNT) {
+      moveLogin(dir, null);
+      this.deps.loginMoved?.(DEFAULT_ACCOUNT);
+      return;
+    }
+    const acc = this.account(id);
+    if (!acc?.dir) return;
+    moveLogin(dir, acc.dir);
+    const { email: _e, orgName: _o, plan: _p, tier: _t, ...rest } = acc;
+    this.state.accounts = this.state.accounts.map((a) => (a.id === id ? { ...rest, ...profile } : a));
+    this.loggedOut.delete(id);
+    this.fetchedAt.delete(id);
+    this.save();
+    this.deps.loginMoved?.(id);
+    void this.refresh(id);
   }
 
   /** The code the sign-in page shows, for a sign-in started from another device (#1087). */
@@ -456,8 +532,14 @@ export class ClaudeAccountPool {
     if (!acc?.dir) throw new Error("No such Claude account.");
     await this.deps.provider().logoutAccount(id, acc.dir).catch((err) => log(`Claude account log out: ${(err as Error).message}`));
     removeProfile(acc.dir);
+    this.forget(id);
+  }
+
+  /** Drop an added account from the list; its folder is already gone. */
+  private forget(id: string): void {
     this.state.accounts = this.state.accounts.filter((a) => a.id !== id);
     if (this.state.use === id) this.state.use = "distribute";
+    this.loggedOut.delete(id);
     this.reads.delete(id);
     const { [id]: _gone, ...rest } = this.state.picked;
     this.state.picked = rest;

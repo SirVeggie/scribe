@@ -11653,13 +11653,6 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
         if (a.plan) head.append(el("span", "ag-tag", a.plan));
         if (a.default) head.append(el("span", "ag-muted", "Claude Code login"));
         head.append(el("span", "ag-grow"));
-        // The default login, signed out: kept as a row so the popup does not look empty. Log in under Claude in the agent settings.
-        if (a.signedOut) {
-          head.append(el("span", "ag-tag", "Signed out"));
-          row.append(head);
-          list.append(row);
-          continue;
-        }
         const out = button("Log out", "ag-btn small", async () => {
           out.disabled = true;
           try {
@@ -11672,6 +11665,25 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
             out.disabled = false;
           }
         });
+        // A login that is gone (#1096): kept as a row that signs it in again; an added one can also go.
+        if (a.signedOut) {
+          const signIn = button("Sign in", "ag-btn small", async () => {
+            signIn.disabled = true;
+            try {
+              render(await api("POST", "/claude/accounts", { into: a.id }));
+              await loadConfig();
+              agentSettings.renderStatus();
+              requestRender();
+            } catch (err) {
+              notice(err.message);
+              signIn.disabled = false;
+            }
+          });
+          head.append(el("span", "ag-tag", "Signed out"), signIn, ...(a.default ? [] : [out]));
+          row.append(head);
+          list.append(row);
+          continue;
+        }
         if (a.default) {
           const hint = "Also logs out Claude Code on this computer.";
           out.dataset.tooltip = hint;

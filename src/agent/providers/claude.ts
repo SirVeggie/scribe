@@ -388,11 +388,16 @@ export class ClaudeProvider implements AgentProvider {
     return binary ? claudeAuthStatus(binary, dir) : Promise.resolve(null);
   }
 
+  /** Spares started on an added account's old login (#1096): it was signed in again, or out. */
+  dropAccountSpares(id: string): void {
+    this.spares.drop((key) => key.endsWith(`,${JSON.stringify(id)}]`));
+  }
+
   /** Log an added account out (#452). Its sessions are the host's to close first. */
   async logoutAccount(id: string, dir: string): Promise<void> {
     const binary = claudeBinary();
     if (!binary) throw new Error("The Claude Code binary for this platform is not installed.");
-    this.spares.drop((key) => key.endsWith(`,${JSON.stringify(id)}]`));
+    this.dropAccountSpares(id);
     await authCommand(binary, ["auth", "logout"], accountEnv(dir), "Claude log out");
   }
 

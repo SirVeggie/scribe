@@ -801,6 +801,12 @@ export class AgentHost {
           this.db.setSetting("limitPace", pace);
         }
       },
+      loginMoved: (account) => {
+        const claude = this.providers.claude as ClaudeProvider;
+        if (account !== DEFAULT_ACCOUNT) return claude.dropAccountSpares(account);
+        claude.loginSwapped();
+        if (!this.fakes) void this.refreshClaudeUsage();
+      },
       offline: Boolean(this.fakes),
     });
     // An added account's reading once landed on the default meter (#987): drop it, the next read fills it in.
@@ -1617,10 +1623,22 @@ export class AgentHost {
   /**
    * Sign another Claude account in, in its own config folder; the browser opens for it. remote: from
    * another device's UI (#1087): the sign-in page's URL shows there, and its code comes back through claudeAccountCode.
+   * into: sign a signed-out row in again (#1096). The signed-out default login whose account was
+   * added again takes that account's login back instead, without a browser sign-in.
    */
-  addClaudeAccount(options: { remote?: boolean } = {}): void {
+  addClaudeAccount(options: { remote?: boolean; into?: string } = {}): void {
     this.checkLoggingOut("claude");
-    this.claudePool.add(options);
+    const twin = options.into === DEFAULT_ACCOUNT ? this.claudePool.signedInTwin() : null;
+    if (!twin) return this.claudePool.add(options);
+    this.closeAccountSessions([DEFAULT_ACCOUNT, twin], "Finish or stop the Claude chats on this account first.");
+    const theirs = this.claudePool.adopt(twin);
+    for (const thread of this.threads.values()) {
+      if (thread.provider !== "claude" || thread.claudeAccount !== twin) continue;
+      thread.claudeAccount = DEFAULT_ACCOUNT;
+      this.db.saveThread(thread);
+    }
+    this.usageWindowStarts.reset(`claude:${twin}`);
+    if (theirs) this.commitLimits("claude", theirs, false);
   }
 
   claudeAccountCode(code: string): void {
@@ -5402,6 +5420,10 @@ ${HELPER_BROWSER_NOTE}`, opts);
     }
     const implement = turn.plan && result.status === "done" && latest ? this.endPlanTurn(threadId, turn, run) : null;
     if (turn.limitResetsAt && latest?.provider === "claude") this.claudePool.limited(latest.claudeAccount, turn.limitResetsAt);
+    // A lost login fails the turn without a word to the accounts popup (#1096): ask Claude Code again.
+    if (turn.error && latest?.provider === "claude" && latest.claudeAccount && /authenticat|oauth|401|log(ged)? ?in|sign(ed)? ?in/i.test(turn.error)) {
+      void this.claudePool.checkLogin(latest.claudeAccount);
+    }
     // Page runs wait out the limit themselves; a user's own thread asks whether to go on after the reset.
     if (turn.limitResetsAt && latest && !latest.helperOf && !this.pageRuns.get(threadId) && !pageOwned(this.loadItems(threadId))) {
       const switchTo = latest.provider === "claude" ? this.claudePool.alternative(latest.claudeAccount) : null;

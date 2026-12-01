@@ -248,7 +248,8 @@ export function agentRouter(host: AgentHost): express.Router {
   // Several Claude accounts (#452): list, add (browser sign-in), log out, and which one chats use.
   router.get("/claude/accounts", wrap(() => host.claudeAccounts()));
   router.post("/claude/accounts", wrap((req) => {
-    host.addClaudeAccount({ remote: loginFromAway(identify(req)) });
+    const into = typeof req.body?.into === "string" && req.body.into ? req.body.into : undefined;
+    host.addClaudeAccount({ remote: loginFromAway(identify(req)), ...(into ? { into } : {}) });
     return host.claudeAccounts();
   }));
   router.post("/claude/accounts/code", wrap((req) => {

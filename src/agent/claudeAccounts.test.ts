@@ -192,7 +192,7 @@ test("a chat leaves an account that hit its usage limit, even while warm and wit
   assert.equal(p.resolve({ claudeAccount: "acc_1" }, Date.now() - 60_000), "acc_1", "all full: stays, it frees up first");
 });
 
-test("a signed-out default login's leftover email does not block adding that account (#1084)", async () => {
+test("a signed-out default login's account signed in again takes the default login back (#1084, #1096)", async () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "scribe-add-"));
   const prevConfig = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR = path.join(data, "default");
@@ -203,15 +203,18 @@ test("a signed-out default login's leftover email does not block adding that acc
       const provider: AccountProvider = {
         loginAccount: async (dir) => {
           fs.writeFileSync(path.join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "a@x" } }));
+          fs.writeFileSync(path.join(dir, ".credentials.json"), "fresh");
           return true;
         },
         accountStatus: async () => ({ loggedIn: true }), logoutAccount: async () => undefined, fetchPlanUsage: async () => null, signedIn: () => signedIn,
       };
       const settings: Record<string, unknown> = {};
+      const moved: string[] = [];
       const p = new ClaudeAccountPool({
         getSetting: <T,>(key: string, fallback: T) => (key in settings ? settings[key] as T : fallback),
         setSetting: (key, value) => { settings[key] = value; },
         provider: () => provider, dataDir: data, defaultLimits: () => undefined, running: () => 0, changed: () => undefined, offline: true,
+        loginMoved: (id) => moved.push(id),
       });
       p.add();
       await new Promise((r) => setTimeout(r, 20));
@@ -221,8 +224,9 @@ test("a signed-out default login's leftover email does not block adding that acc
         assert.deepEqual(p.rows(), p.list());
       } else {
         assert.equal(p.lastError, null);
-        assert.deepEqual(p.list().map((a) => a.email), ["a@x"], "added; the signed-out default is not listed");
-        assert.deepEqual(p.rows().map((a) => [a.id, a.signedOut ?? false]), [["default", true], [p.ids()[0], false]], "the popup keeps it as a signed-out row");
+        assert.deepEqual(p.ids(), [], "no second row for the same account");
+        assert.equal(fs.readFileSync(path.join(process.env.CLAUDE_CONFIG_DIR, ".credentials.json"), "utf8"), "fresh", "the default folder has the new login");
+        assert.deepEqual(moved, ["default"]);
       }
     }
   } finally {
@@ -304,6 +308,69 @@ test("a sign-in from another device shows the page's URL and takes its code (#10
     p.add();
     assert.equal(p.addUrl, null, "a sign-in on this machine has no URL to show");
     p.cancelAdd();
+  } finally {
+    if (prevConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prevConfig;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test("an added account whose login is gone shows as signed out, takes no chats, and signs in again in place (#1096)", async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "scribe-relogin-"));
+  const prevConfig = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = path.join(data, "default");
+  fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
+  fs.writeFileSync(path.join(process.env.CLAUDE_CONFIG_DIR, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "a@x" } }));
+  let defaultIn = true;
+  const loggedIn = new Map<string, boolean>();
+  try {
+    const provider: AccountProvider = {
+      loginAccount: async (dir) => {
+        fs.writeFileSync(path.join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "b@x" } }));
+        fs.writeFileSync(path.join(dir, ".credentials.json"), `login ${dir}`);
+        return true;
+      },
+      accountStatus: async (dir) => ({ loggedIn: loggedIn.get(dir) ?? true }), logoutAccount: async () => undefined, fetchPlanUsage: async () => null,
+      signedIn: () => defaultIn,
+    };
+    const settings: Record<string, unknown> = {};
+    const moved: string[] = [];
+    const deps = {
+      getSetting: <T,>(key: string, fallback: T) => (key in settings ? settings[key] as T : fallback),
+      setSetting: (key: string, value: unknown) => { settings[key] = value; },
+      provider: () => provider, dataDir: data, defaultLimits: () => undefined, running: () => 0, changed: () => undefined,
+      loginMoved: (id: string) => moved.push(id),
+    };
+    const p = new ClaudeAccountPool({ ...deps, offline: true });
+    p.add();
+    await new Promise((r) => setTimeout(r, 20));
+    const [id] = p.ids();
+    const dir = p.dir(id)!;
+    // checkLogin asks Claude Code; offline pools skip it, so ask through a live one on the same settings.
+    const live = new ClaudeAccountPool(deps);
+    live.dispose();
+    loggedIn.set(dir, false);
+    await live.checkLogin(id);
+    assert.deepEqual(live.list().map((a) => a.id), ["default"], "not picked for chats");
+    assert.deepEqual(live.rows().map((a) => [a.id, a.signedOut ?? false]), [["default", false], [id, true]]);
+    assert.equal(live.isAccount(id), false);
+    // A plain Add with the same email goes into that row instead of clashing with it.
+    loggedIn.delete(dir);
+    live.add();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(live.lastError, null);
+    assert.deepEqual(live.ids(), [id]);
+    assert.equal(live.rows().find((a) => a.id === id)?.signedOut, undefined);
+    assert.match(fs.readFileSync(path.join(dir, ".credentials.json"), "utf8"), /^login /);
+    assert.ok(moved.includes(id));
+    // The default signs out; its email is now on an added row: adopt takes that login back.
+    fs.writeFileSync(path.join(process.env.CLAUDE_CONFIG_DIR, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "b@x" } }));
+    defaultIn = false;
+    assert.equal(live.signedInTwin(), id);
+    live.adopt(id);
+    assert.deepEqual(live.ids(), []);
+    assert.equal(fs.existsSync(dir), false);
+    assert.match(fs.readFileSync(path.join(process.env.CLAUDE_CONFIG_DIR, ".credentials.json"), "utf8"), /^login /);
+    live.dispose();
   } finally {
     if (prevConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prevConfig;
     fs.rmSync(data, { recursive: true, force: true });

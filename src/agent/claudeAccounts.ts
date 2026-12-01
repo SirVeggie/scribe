@@ -318,3 +318,27 @@ export function swapLogin(dir: string, env: NodeJS.ProcessEnv = process.env, hom
   writeAtomic(fileA, `${JSON.stringify(jsonA, null, 2)}\n`);
   writeAtomic(fileB, `${JSON.stringify(jsonB, null, 2)}\n`);
 }
+
+/**
+ * Hand a fresh sign-in to another folder (#1096): its stored credentials and account entry replace
+ * the target's, so the same account signed in again keeps its row (to: null is Claude Code's own
+ * login). The source folder is the caller's to delete. Needs the source login stored as a file.
+ */
+export function moveLogin(from: string, to: string | null, env: NodeJS.ProcessEnv = process.env, home = os.homedir()): void {
+  const source = path.join(from, ".credentials.json");
+  if (!fs.existsSync(source)) throw new Error("Claude Code keeps this login outside its folder (a system keychain), so Scribe cannot move it.");
+  const read = (file: string): Record<string, unknown> => {
+    if (!fs.existsSync(file)) return {};
+    const raw: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (!isPlainRecord(raw)) throw new Error(`${file} is not a JSON object.`);
+    return raw;
+  };
+  const account = read(accountFile(from, env, home)).oauthAccount;
+  const targetFile = accountFile(to, env, home);
+  const json = read(targetFile);
+  const dir = to ?? defaultConfigDir(env, home);
+  fs.mkdirSync(dir, { recursive: true });
+  writeAtomic(path.join(dir, ".credentials.json"), fs.readFileSync(source, "utf8"));
+  if (account === undefined) delete json.oauthAccount; else json.oauthAccount = account;
+  writeAtomic(targetFile, `${JSON.stringify(json, null, 2)}\n`);
+}
