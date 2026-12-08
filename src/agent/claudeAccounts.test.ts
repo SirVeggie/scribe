@@ -175,6 +175,20 @@ test("with one account the pool stays out of the way", () => {
   assert.deepEqual(p.env(undefined), {});
 });
 
+test("an account folder saved on another machine is derived again under this data folder", () => {
+  const foreign = String.raw`C:\Users\me\AppData\Local\scribe\agent\claude-accounts\acc_1`;
+  const settings: Record<string, unknown> = {
+    claudeAccounts: { accounts: [{ id: "acc_1", dir: foreign, email: "a@x", addedAt: 1 }, { id: "../x", dir: "/tmp/x", addedAt: 2 }], use: "acc_1", picked: {} },
+  };
+  const p = pool(settings);
+  const dir = path.join(os.tmpdir(), "agent", "claude-accounts", "acc_1");
+  assert.equal(p.dir("acc_1"), dir);
+  assert.deepEqual(p.ids(), ["acc_1"], "an id that is no folder name is dropped");
+  assert.equal(p.use, "acc_1");
+  assert.deepEqual((settings.claudeAccounts as { accounts: Array<{ dir: string }> }).accounts.map((a) => a.dir), [dir], "saved back");
+  if (process.platform !== "win32") assert.throws(() => prepareProfile(foreign), /not an absolute path/, "made nowhere: Linux reads it as a relative path");
+});
+
 test("chats keep their account while warm, move after an hour idle, and follow a pinned account", () => {
   const settings: Record<string, unknown> = {
     claudeAccounts: { accounts: [{ id: "acc_1", dir: path.join(os.tmpdir(), "nope-acc_1"), addedAt: 1 }], use: "distribute", picked: {} },

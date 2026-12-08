@@ -102,8 +102,19 @@ export function accountsRoot(data: string): string {
   return path.join(data, "agent", "claude-accounts");
 }
 
+/** An added account's folder, always under this machine's data folder: a saved one can be another machine's. */
+export function accountDir(data: string, id: string): string {
+  return path.join(accountsRoot(data), id);
+}
+
+/** Refuse a folder that is not absolute here (C:\Users\... on Linux): mkdir and Claude Code would put it in the working folder. */
+export function assertAbsoluteDir(dir: string): void {
+  if (!path.isAbsolute(dir)) throw new Error(`Claude account folder is not an absolute path on this machine: ${dir}`);
+}
+
 /** Make or refresh an added account's folder: links to the shared folders, fresh copies of the shared files. */
 export function prepareProfile(dir: string, base = defaultConfigDir()): void {
+  assertAbsoluteDir(dir);
   fs.mkdirSync(dir, { recursive: true });
   for (const name of SHARED_DIRS) {
     const from = path.join(base, name);

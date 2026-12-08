@@ -18,6 +18,7 @@ import { SparePool, type AgentProvider, type ProviderSession, type RunSink, type
 import { threadToken } from "../../callers.js";
 import { outputImages } from "../outputImages.js";
 import { authCommand } from "./authCommand.js";
+import { assertAbsoluteDir } from "../claudeAccounts.js";
 import { VaultTokenError, vault } from "../../vault.js";
 import { scrubOutput, secretInput } from "../secretRefs.js";
 
@@ -138,8 +139,9 @@ function claudeBinary(): string | null {
 
 type ClaudeAuth = { loggedIn: boolean; authMethod?: string; email?: string; apiProvider?: string; apiKeySource?: string };
 
-/** The environment for an added account's config folder (#452). */
+/** The environment for an added account's config folder (#452). A relative one would land in the working folder. */
 function accountEnv(dir: string): NodeJS.ProcessEnv {
+  assertAbsoluteDir(dir);
   return { ...process.env, CLAUDE_CONFIG_DIR: dir };
 }
 
