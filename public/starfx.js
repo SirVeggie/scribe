@@ -10,7 +10,7 @@
   const PICK = "dust";
 
   /** uv runs -1..1 over the canvas, so the star (radius .2) and its dot sit where the icon does. */
-  const FRAG = `precision mediump float;
+  const FRAG = `precision highp float;
 uniform vec2 u_res;uniform float u_time,u_style,u_light;uniform vec3 u_c1,u_c2,u_c3;
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);

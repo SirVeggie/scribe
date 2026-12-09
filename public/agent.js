@@ -8322,7 +8322,7 @@
     const MAX = 16;
     const VS = "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}";
     // u_c1..3 are the theme's effect colours (glfx.js palette); c is the base, hi a lighter highlight.
-    const FS = `precision mediump float;
+    const FS = `precision highp float;
 uniform float t;uniform vec4 rects[${MAX}];uniform int n;uniform float dpr;uniform vec3 u_c2,u_c3;
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1.,0.)),f.x),mix(h(i+vec2(0.,1.)),h(i+vec2(1.,1.)),f.x),f.y);}
