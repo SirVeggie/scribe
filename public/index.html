@@ -54,6 +54,7 @@
       }
       const appearanceStorage = window.scribeAppearance || localStorage;
       if (appearanceStorage.getItem("scribe.uiEffects") === "0") document.documentElement.classList.add("fx-off");
+      if (appearanceStorage.getItem("scribe.shaders") === "0") document.documentElement.classList.add("shaders-off");
       // A page in a window of its own (popout.js): no tab strip or sidebars from the first paint.
       if (new URLSearchParams(location.search).has("popout")) {
         document.documentElement.classList.add("popout");
@@ -348,6 +349,10 @@
           <button type="button" class="pill-toggle" id="ui-fx" role="switch" aria-checked="true" aria-labelledby="ui-fx-label"></button>
         </div>
         <div class="setting-row">
+          <span id="shaders-label" class="setting-hinted">Shader effects</span>
+          <button type="button" class="pill-toggle" id="shaders" role="switch" aria-checked="true" aria-labelledby="shaders-label"></button>
+        </div>
+        <div class="setting-row">
           <span>Floating chat appearance</span>
           <button type="button" id="dock-appearance">Customize…</button>
         </div>
@@ -535,15 +540,15 @@
   <script src="./preview.js?v=3"></script>
   <script src="./permissions.js?v=2"></script>
   <script src="./spaces.js?v=6"></script>
-  <script src="./glfx.js?v=4"></script>
-  <script src="./orb.js?v=7"></script>
+  <script src="./glfx.js?v=5"></script>
+  <script src="./orb.js?v=8"></script>
   <script src="./newpage.js?v=7"></script>
   <script src="./aurora.js?v=3"></script>
   <script src="./chromefx.js?v=2"></script>
   <script src="./starfx.js?v=2"></script>
   <script src="./widget-host.js"></script>
   <script src="./onboarding.js?v=1"></script>
-  <script src="./app.js?v=99"></script>
+  <script src="./app.js?v=100"></script>
   <script src="/vendor/marked.js"></script>
   <script src="/vendor/purify.js"></script>
   <script src="/vendor/highlight.js"></script>
@@ -551,7 +556,7 @@
   <script src="./agent-render.js?v=17"></script>
   <script src="./memories.js?v=2"></script>
   <script src="./setting-wheel.js?v=1"></script>
-  <script src="./agent.js?v=78"></script>
+  <script src="./agent.js?v=79"></script>
   <script src="./phone.js?v=1"></script>
   <script src="./web-session.js?v=1"></script>
   <script src="./harness.js?v=6"></script>

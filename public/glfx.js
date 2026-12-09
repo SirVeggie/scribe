@@ -5,6 +5,8 @@
  */
 (() => {
   const VERT = "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}";
+  /** Settings → Shader effects off (index.html sets the class before any effect starts). */
+  const disabled = () => document.documentElement.classList.contains("shaders-off");
 
   /**
    * opts: alpha (transparent canvas; the shader writes premultiplied colour), scale (backing pixels
@@ -13,6 +15,7 @@
    * with KHR_parallel_shader_compile when supported; that path returns a Promise.
    */
   function create(canvas, frag, opts = {}) {
+    if (disabled()) return null;
     const gl = canvas.getContext("webgl", {
       alpha: Boolean(opts.alpha),
       premultipliedAlpha: true,
@@ -310,5 +313,5 @@
     window.dispatchEvent(new Event("scribe:theme"));
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
-  window.scribeGL = { create, lazy, loop, palette };
+  window.scribeGL = { create, lazy, loop, palette, disabled };
 })();

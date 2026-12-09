@@ -7,7 +7,7 @@ import { Router } from "express";
  */
 export const PREF_CATEGORIES = {
   appearance: [
-    "scribe.theme", "scribe.tightSmall", "scribe.uiEffects", "scribe.auroraEdge",
+    "scribe.theme", "scribe.tightSmall", "scribe.uiEffects", "scribe.shaders", "scribe.auroraEdge",
     "scribe.newPageBackgrounds", "scribe.newPageProviderColors", "scribe.chromeFx", "scribe.chromeFxWhen",
     "scribe.dock-appearance.v1", "scribe.workingFx",
     // From Desktop: these two go with Appearance; the rest of Desktop stays on the device.
@@ -33,7 +33,7 @@ export function categoryOf(key: string): PrefCategory | undefined {
 }
 
 const SWITCHES = new Set([
-  "scribe.tightSmall", "scribe.uiEffects", "scribe.auroraEdge", "scribe.newPageProviderColors", "scribe.desktop.reducedMotion",
+  "scribe.tightSmall", "scribe.uiEffects", "scribe.shaders", "scribe.auroraEdge", "scribe.newPageProviderColors", "scribe.desktop.reducedMotion",
   "scribe.smoothScroll", "scribe.showClear", "scribe.spaceSuggest",
   "scribe.agent.reasoningOpen", "scribe.agent.compactThreads", "scribe.agent.dockCompactThreads", "scribe.agent.showPresets",
   "scribe.agent.showTips", "scribe.agent.showButton",

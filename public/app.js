@@ -96,6 +96,7 @@
   const showClearToggle = document.getElementById("show-clear");
   const tightSmallToggle = document.getElementById("tight-small");
   const uiFxToggle = document.getElementById("ui-fx");
+  const shadersToggle = document.getElementById("shaders");
   const auroraEdgeToggle = document.getElementById("aurora-edge");
   const chromeFxTrack = document.getElementById("chrome-fx");
   const chromeFxWhenTrack = document.getElementById("chrome-fx-when");
@@ -165,6 +166,7 @@
   /** Also read by the inline script in index.html so the first paint already has the right spacing. */
   const TIGHT_SMALL_KEY = "scribe.tightSmall";
   const UI_FX_KEY = "scribe.uiEffects";
+  const SHADERS_KEY = "scribe.shaders";
   /** Also read by aurora.js, which draws the title bar edge. */
   const AURORA_EDGE_KEY = "scribe.auroraEdge";
   /** Also read by newpage.js, which draws them. Stored as the chosen ids, comma-separated; nothing stored means all. */
@@ -509,6 +511,7 @@
   document.documentElement.classList.toggle("hide-clear", !flagOn(showClearToggle));
   document.documentElement.classList.toggle("tight-small", flagOn(tightSmallToggle));
   applyFlag(uiFxToggle, UI_FX_KEY, true);
+  applyFlag(shadersToggle, SHADERS_KEY, true);
   applyFlag(refreshOverlayToggle, REFRESH_OVERLAY_KEY, true);
   if (!flagOn(refreshOverlayToggle)) dismissRefreshOverlay();
   refreshOverlayToggle.addEventListener("click", () => toggleFlag(refreshOverlayToggle, REFRESH_OVERLAY_KEY));
@@ -530,7 +533,7 @@
   renderPalettePrefixSettings();
   window.addEventListener("scribe:appearance", () => {
     applyTheme(loadTheme(), false);
-    for (const [control, key] of [[tightSmallToggle, TIGHT_SMALL_KEY], [uiFxToggle, UI_FX_KEY], [auroraEdgeToggle, AURORA_EDGE_KEY], [newPageProviderToggle, NEWPAGE_PROVIDER_KEY]]) {
+    for (const [control, key] of [[tightSmallToggle, TIGHT_SMALL_KEY], [uiFxToggle, UI_FX_KEY], [shadersToggle, SHADERS_KEY], [auroraEdgeToggle, AURORA_EDGE_KEY], [newPageProviderToggle, NEWPAGE_PROVIDER_KEY]]) {
       applyFlag(control, key, key !== NEWPAGE_PROVIDER_KEY);
     }
     document.documentElement.classList.toggle("tight-small", flagOn(tightSmallToggle));
@@ -553,6 +556,10 @@
   bindSettingHint(
     document.getElementById("ui-fx-label"),
     "Shader motion on controls like the floating chat orb whenever it is visible. Off, they hold a still frame. The New page background still moves."
+  );
+  bindSettingHint(
+    document.getElementById("shaders-label"),
+    "Off, the title bar, floating chat orb, working rows and New page backgrounds use their simpler CSS look instead of WebGL, which saves GPU time. The window reloads to apply it."
   );
   bindSettingHint(
     document.getElementById("newpage-bgs-label"),
@@ -6777,6 +6784,11 @@
   showClearToggle.addEventListener("click", () => toggleFlag(showClearToggle, SHOW_CLEAR_KEY));
   tightSmallToggle.addEventListener("click", () => toggleFlag(tightSmallToggle, TIGHT_SMALL_KEY));
   uiFxToggle.addEventListener("click", () => toggleFlag(uiFxToggle, UI_FX_KEY));
+  // Effects already running keep their WebGL contexts, so a reload brings every one up in the new mode.
+  shadersToggle.addEventListener("click", () => {
+    toggleFlag(shadersToggle, SHADERS_KEY);
+    location.reload();
+  });
   newPageProviderToggle.addEventListener("click", () => {
     toggleFlag(newPageProviderToggle, NEWPAGE_PROVIDER_KEY);
     window.dispatchEvent(new Event("scribe:newpage-bg"));

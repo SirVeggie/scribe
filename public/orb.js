@@ -300,7 +300,9 @@ gl_FragColor=c;
         broken = true; loop.stop(); spill?.destroy();
         btn.classList.remove("gl", "fx-live"); canvas.remove(); surface.remove();
         const error = container.closest(".orb-settings")?.querySelector(".orb-settings-error");
-        if (error) error.textContent = "WebGL is unavailable. The chat uses the gradient fallback.";
+        if (error) error.textContent = window.scribeGL.disabled()
+          ? "Shader effects are off in Settings. The chat uses the gradient fallback."
+          : "WebGL is unavailable. The chat uses the gradient fallback.";
       },
     });
     const spill = fx && window.scribeGL.lazy(surface, FRAG, opts);

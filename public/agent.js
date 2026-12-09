@@ -8473,7 +8473,7 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
        */
       watch(host, list, fx = workingFx()) {
         host.dataset.workingFx = fx.id;
-        if (fx.kind !== "gl" || broken || !window.scribeMotion?.enabled()) {
+        if (fx.kind !== "gl" || broken || window.scribeGL?.disabled() || !window.scribeMotion?.enabled()) {
           drop(host);
           return;
         }
