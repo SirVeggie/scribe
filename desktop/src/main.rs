@@ -11,12 +11,16 @@ mod downloads;
 mod drops;
 #[cfg(windows)]
 mod embeds;
+#[cfg(target_os = "linux")]
+mod frame_rate;
 #[cfg(any(windows, target_os = "linux"))]
 mod keys;
 mod layout;
 mod startup;
 #[cfg(target_os = "linux")]
 mod top_nav;
+#[cfg(target_os = "linux")]
+mod vblank;
 mod tray;
 
 use std::sync::Mutex;
@@ -232,6 +236,7 @@ fn open_child(app: &AppHandle, id: &str, title: &str, at: Option<(f64, f64)>, or
     {
         top_nav::install(&window, allowed);
         keys::install(&window);
+        frame_rate::install(&window);
     }
     // Stripped after the build for the same reason as the main window's.
     window.set_decorations(false)?;
@@ -311,6 +316,7 @@ fn build_main(app: &AppHandle, tab: Option<&str>) -> tauri::Result<WebviewWindow
     {
         top_nav::install(&window, allowed);
         keys::install(&window);
+        frame_rate::install(&window);
     }
     // Created with decorations and stripped here: a window built undecorated comes out a
     // caption-height taller than asked, and that extra height leaks into the saved layout.

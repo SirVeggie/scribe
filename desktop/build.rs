@@ -5,6 +5,10 @@ fn main() {
         .expect("system clock predates Unix epoch")
         .as_secs();
     println!("cargo:rustc-env=SCRIBE_DESKTOP_BUILT_AT={built_at}");
+    // src/vblank.rs replaces libdrm's drmWaitVBlank for WebKitGTK, which only finds it in the dynamic symbol table.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        println!("cargo:rustc-link-arg-bins=-Wl,--export-dynamic-symbol=drmWaitVBlank");
+    }
     println!("cargo:rerun-if-changed=../public/tooltip.js");
     let tooltip = std::fs::read("../public/tooltip.js").expect("failed to read shared tooltips");
     if std::fs::read("splash/tooltip.js").ok().as_deref() != Some(tooltip.as_slice()) {
