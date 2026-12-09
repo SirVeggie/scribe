@@ -12,6 +12,11 @@ const CHROMIUM_RELS = [
   path.join("Google", "Chrome", "Application", "chrome.exe"),
   path.join("BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
 ];
+// Outside Windows: the launcher names the packages put on PATH.
+const CHROMIUM_COMMANDS = [
+  "microsoft-edge", "microsoft-edge-stable", "google-chrome", "google-chrome-stable",
+  "brave", "brave-browser", "brave-origin", "chromium", "chromium-browser",
+] as const;
 
 /**
  * Launches the user's installed Chromium (Edge, Chrome, or Brave): Scribe ships no browser
@@ -45,6 +50,7 @@ export async function launchChromium(options: { headless: boolean; args: string[
 }
 
 function chromiumExecutables(): string[] {
+  if (process.platform !== "win32") return onPath(CHROMIUM_COMMANDS);
   const found = new Set<string>();
   const roots = [process.env.LOCALAPPDATA, process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"]].filter(
     (value): value is string => Boolean(value)
@@ -61,6 +67,22 @@ function chromiumExecutables(): string[] {
     const fromReg = appPath(exe);
     if (fromReg && fs.existsSync(fromReg)) {
       found.add(fromReg);
+    }
+  }
+  return [...found];
+}
+
+function onPath(names: readonly string[]): string[] {
+  const dirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  const found = new Set<string>();
+  for (const name of names) {
+    for (const dir of dirs) {
+      const candidate = path.join(dir, name);
+      try {
+        fs.accessSync(candidate, fs.constants.X_OK);
+        found.add(candidate);
+        break;
+      } catch {}
     }
   }
   return [...found];
