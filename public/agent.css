@@ -3496,6 +3496,7 @@ html.fx-off .ag-slash { transition: none; }
 /* The thread search with its own clear button, which covers the field's whole right end (#1096). */
 .ag-search {
   position: relative;
+  display: flex;
 }
 
 .ag-search input[type="search"] {
@@ -3512,6 +3513,8 @@ html.fx-off .ag-slash { transition: none; }
   right: 0;
   bottom: 0;
   width: 30px;
+  height: auto;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3527,9 +3530,14 @@ html.fx-off .ag-slash { transition: none; }
   color: var(--text);
 }
 
-.ag-search-clear svg {
-  width: 11px;
-  height: 11px;
+/* Drawn here rather than with the close icon, for a heavier stroke. */
+.ag-search-clear::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 1.5l7 7M8.5 1.5l-7 7' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 1.5l7 7M8.5 1.5l-7 7' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 .ag-search input:placeholder-shown + .ag-search-clear {

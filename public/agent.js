@@ -8671,7 +8671,7 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
     let searchBox = search.parentElement?.classList.contains("ag-search") ? search.parentElement : null;
     if (!searchBox) {
       searchBox = el("div", "ag-search");
-      const clear = button(icon("close"), "ag-search-clear", () => {
+      const clear = button("", "ag-search-clear", () => {
         search.value = "";
         search.dispatchEvent(new Event("input"));
         search.focus();
