@@ -8751,21 +8751,23 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
     }, RECENT_TIP);
     if (S.search.trim()) {
       // While searching, the search settings take the toggles' place (#1096).
-      const rank = el("select", "ag-input small ag-search-rank");
+      const rank = el("select");
       for (const r of SEARCH_RANKS) {
         const opt = el("option", null, r.label);
         opt.value = r.id;
+        opt.dataset.tooltip = r.tip;
         rank.append(opt);
       }
       rank.value = searchRank();
-      rank.dataset.tooltip = SEARCH_RANKS.find((r) => r.id === rank.value).tip;
       rank.setAttribute("aria-label", "Order results by");
       rank.onchange = () => {
         localStorage.setItem(LS.searchRank, rank.value);
-        rank.dataset.tooltip = SEARCH_RANKS.find((r) => r.id === rank.value).tip;
         container.agFill();
       };
-      tools.append(el("span", "ag-list-tools-label", "Order"), rank);
+      // The app's own dropdown, as elsewhere in Scribe.
+      const picker = window.createSelect ? window.createSelect(rank) : rank;
+      picker.classList.add("ag-search-rank");
+      tools.append(el("span", "ag-list-tools-label", "Order"), picker);
     } else {
       tools.append(showWorkersToggle(), compact);
       // The Recent filter is that list already.
