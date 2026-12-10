@@ -8675,7 +8675,7 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
         search.value = "";
         search.dispatchEvent(new Event("input"));
         search.focus();
-      }, "Clear search");
+      }, "Clear search", false);
       clear.tabIndex = -1;
       // Keep the focus in the field.
       clear.onmousedown = (event) => event.preventDefault();
