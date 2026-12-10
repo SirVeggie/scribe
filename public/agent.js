@@ -27,6 +27,7 @@
     spaceLists: "scribe.agent.spaceLists",
     collapsed: "scribe.agent.collapsedGroups",
     fullSide: "scribe.agent.fullSideWidth",
+    searchRank: "scribe.agent.searchRank",
   };
   /** What Enter on an empty composer does with a queued message while a turn runs. */
   const EMPTY_ENTER = [
@@ -56,7 +57,7 @@
     return sharedPrefs().getItem(LS.dockCompact) === "1";
   }
 
-  const LIST_FILTERS = ["here", "workspaces", "all", "archived"];
+  const LIST_FILTERS = ["here", "recent", "workspaces", "all", "archived"];
 
   /** Per space id: { filter, space } for the thread list, so each space keeps its own (#838). */
   function spaceLists() {
@@ -1320,6 +1321,12 @@
     return (t.pinned ? 1e15 : 0) + t.activityAt;
   }
 
+  /** When a thread last moved in the list: Archived takes its archive time when that is newer (#1096). */
+  function listTime(t) {
+    // Archived before archivedAt was kept: its last update is usually the archiving.
+    return S.filter === "archived" && t.archived ? Math.max(t.archivedAt || t.updatedAt || 0, t.activityAt) : t.activityAt;
+  }
+
   /** Title, scope label, and workspace path — same haystack the thread list search uses. */
   function threadSearchHaystack(t) {
     return `${t.title} ${scopeLabel(t.scope).text} ${workspaceDir(t) || ""}`.toLowerCase();
@@ -1427,12 +1434,36 @@
     return { score: (inMetadata ? 25 : 10) + 20 * inTitle / words.length, snippet: !inMetadata && hit ? hit.snippet : "" };
   }
 
+  /**
+   * How the thread list orders search results (#1096): by match, by match with recent activity mixed in, or by
+   * activity with title and scope matches before message-only ones.
+   */
+  const SEARCH_RANKS = [
+    { id: "match", label: "Best match", tip: "Title matches first, then scope and message matches; activity only breaks ties" },
+    { id: "mixed", label: "Match + recent", tip: "Match strength with a bonus for recent activity that halves every three days" },
+    { id: "recent", label: "Most recent", tip: "Latest activity first: title and scope matches, then threads that match only in their messages" },
+  ];
+  function searchRank() {
+    const id = localStorage.getItem(LS.searchRank);
+    return SEARCH_RANKS.some((r) => r.id === id) ? id : "match";
+  }
+  const SEARCH_RECENT_HALF_MS = 3 * 24 * 60 * 60 * 1000;
+
   /** Prepare once and score each thread once, outside the sort comparator. */
-  function rankedThreads(threads, q) {
+  function rankedThreads(threads, q, mode = "match") {
     const query = threadQuery(q);
-    return threads.map((thread) => ({ thread, match: threadMatch(thread, query) }))
-      .filter((row) => row.match)
-      .sort((a, b) => b.match.score - a.match.score || threadRank(b.thread) - threadRank(a.thread));
+    const now = Date.now();
+    const rows = threads.map((thread) => ({ thread, match: threadMatch(thread, query) })).filter((row) => row.match);
+    if (mode === "recent") {
+      // Message-only matches (score under 25) after the rest, so a stray word in an old chat does not lead.
+      const tier = (row) => (row.match.score >= 25 ? 0 : 1);
+      return rows.sort((a, b) => tier(a) - tier(b) || b.thread.activityAt - a.thread.activityAt);
+    }
+    if (mode === "mixed") {
+      for (const row of rows) row.weight = row.match.score + 40 * 0.5 ** (Math.max(0, now - row.thread.activityAt) / SEARCH_RECENT_HALF_MS);
+      return rows.sort((a, b) => b.weight - a.weight || threadRank(b.thread) - threadRank(a.thread));
+    }
+    return rows.sort((a, b) => b.match.score - a.match.score || threadRank(b.thread) - threadRank(a.thread));
   }
 
   /** The message text that made a search find a thread; "" when its title or metadata matches. */
@@ -8201,6 +8232,19 @@
   }
 
   /**
+   * Rank of each list group, lower first; ties keep the list's order (#1096). Here ranks by what is on screen;
+   * Workspaces puts the focused page's workspace first, then latest activity; All and Archived go by latest
+   * activity only (Archived: archive time when newer).
+   */
+  function groupOrder(groups) {
+    if (S.filter === "here") return groupRanker();
+    const latest = new Map([...groups].map(([key, members]) => [key, Math.max(...members.map(listTime))]));
+    const focusWs = S.filter === "workspaces" && activeTab()?.workspace ? `ws:${dirKey(activeTab().workspace)}` : null;
+    // Workspace keys are ws:<dir>; No workspace ("ws") stays last.
+    return (key) => (key === focusWs ? -1e15 : key === "ws" ? 1e15 : 0) - latest.get(key) / 1e6;
+  }
+
+  /**
    * Rank of a list group by what the user is looking at (#855), the same on every filter:
    * the focused page, its workspace, other pages on screen (split, peek), their workspaces,
    * the focused page's folders, the others' folders, Global, pages in the tab strip,
@@ -8620,9 +8664,12 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
     search.placeholder = "Search threads";
     search.value = S.search;
     search.oninput = () => {
+      const was = Boolean(S.search.trim());
       S.search = search.value;
       container.dataset.activeId = "";
-      container.agFill();
+      // Searching swaps the list toggles for the search settings.
+      if (was !== Boolean(S.search.trim())) renderLists();
+      else container.agFill();
       void searchMessages(S.search).then((fresh) => fresh && renderLists());
     };
     // Up and Down move a highlight through the rows; Enter opens the highlighted thread. The highlight
@@ -8662,17 +8709,20 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
     const seg = el("div", "ag-seg small");
     for (const [id, label] of [
       ["here", "Here"],
+      ["recent", "Recent"],
       ["workspaces", "Workspaces"],
       ["all", "All"],
-      ["archived", "Archived"],
+      // Rarely used: an icon only.
+      ["archived", icon("archive")],
     ]) {
+      const tip = typeof label === "string" ? undefined : "Archived threads";
       seg.append(
-        button(label, `ag-seg-btn${S.filter === id ? " on" : ""}`, () => {
+        button(label, `ag-seg-btn${S.filter === id ? " on" : ""}${typeof label === "string" ? "" : " icon"}`, () => {
           S.filter = id;
           resetShowMore();
           saveSpaceList();
           renderLists();
-        })
+        }, tip)
       );
     }
     const newBtn = button("", "ag-btn small primary ag-new", (event) => onNew(event.currentTarget));
@@ -8699,7 +8749,28 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
       container.agFill();
       return on;
     }, RECENT_TIP);
-    tools.append(showWorkersToggle(), compact, recent);
+    if (S.search.trim()) {
+      // While searching, the search settings take the toggles' place (#1096).
+      const rank = el("select", "ag-input small ag-search-rank");
+      for (const r of SEARCH_RANKS) {
+        const opt = el("option", null, r.label);
+        opt.value = r.id;
+        rank.append(opt);
+      }
+      rank.value = searchRank();
+      rank.dataset.tooltip = SEARCH_RANKS.find((r) => r.id === rank.value).tip;
+      rank.setAttribute("aria-label", "Order results by");
+      rank.onchange = () => {
+        localStorage.setItem(LS.searchRank, rank.value);
+        rank.dataset.tooltip = SEARCH_RANKS.find((r) => r.id === rank.value).tip;
+        container.agFill();
+      };
+      tools.append(el("span", "ag-list-tools-label", "Order"), rank);
+    } else {
+      tools.append(showWorkersToggle(), compact);
+      // The Recent filter is that list already.
+      if (S.filter !== "recent") tools.append(recent);
+    }
     const oldTools = top.querySelector(".ag-list-tools");
     if (oldTools) window.scribeSyncChildren(oldTools, [...tools.childNodes]);
     window.scribeSyncChildren(top, [search, seg, newBtn, oldTools || tools, ...movedBanners()]);
@@ -8733,7 +8804,7 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
     const row = (t, label) => threadItem(t, t.id === currentId, ctx, label);
     const collect = (out) => {
       const q = S.search.trim().toLowerCase();
-      if (recentOn(recentList)) {
+      if (recentOn(recentList) && S.filter !== "recent") {
         let recent = recentThreads();
         if (q) recent = rankedThreads(recent, q).map((row) => row.thread).sort((a, b) => recentInteractionAt(b) - recentInteractionAt(a));
         // Nothing recent (or nothing matching the search): leave the section out.
@@ -8776,12 +8847,12 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
       // Threads with no scope at all group here too, under No workspace.
       if (S.filter === "workspaces") threads = threads.filter((t) => workspaceDir(t) || t.scope.kind === "workspace");
       const hiddenDirs = hiddenWorkspaceKeys();
-      if (q) threads = rankedThreads(threads, q).map((row) => row.thread);
+      if (q) threads = rankedThreads(threads, q, searchRank()).map((row) => row.thread);
       // A hidden workspace's threads only come up in a search.
       else threads = threads.filter((t) => !inHiddenWorkspace(t, hiddenDirs, S.filter === "workspaces"));
       // A helper sits under the thread that started it. A search lists them like any thread.
       if (!q) threads = threads.filter((t) => !nestsUnder(t));
-      if (!q) threads.sort((a, b) => threadRank(b) - threadRank(a));
+      if (!q) threads.sort((a, b) => (b.pinned ? 1e15 : 0) + listTime(b) - (a.pinned ? 1e15 : 0) - listTime(a));
       // Archived starts with the hidden workspaces: the folders alone, to show again or delete.
       const hiddenList = S.filter === "archived" && !q ? prefs().hiddenWorkspaces || [] : [];
       if (hiddenList.length) {
@@ -8856,6 +8927,24 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
         for (const t of threads) out.push(row(t));
         return;
       }
+      // Recent: every thread in one list by activity, no groups (#1096).
+      if (S.filter === "recent") {
+        const { visible, hidden } = windowGroup(threads, { extra: S.groupExtra.get("recent") || 0, now: Date.now(), currentId: keepId, searching: false, hidePage: S.hidePageThreads });
+        const items = [];
+        for (const t of visible) {
+          items.push(row(t));
+          helperRows(t, items);
+        }
+        if (hidden) {
+          items.push(moreItem("more:recent", [visible.length ? "Show 10 more" : "Show older threads", hidden === 1 ? "1 hidden" : `${hidden} hidden`], () => {
+            S.groupExtra.set("recent", (S.groupExtra.get("recent") || 0) + LIST_PAGE);
+            ctx.fill();
+          }));
+        }
+        if (items.length) out.push(keyedBox("group-body:recent", "ag-list-group-body", items));
+        else out.push(empty(S.hidePageThreads ? "No recent threads. Worker and older threads are hidden." : "No recent threads. Older threads are hidden."));
+        return;
+      }
       const order = [];
       const groups = new Map();
       for (const t of threads) {
@@ -8866,7 +8955,7 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
         }
         groups.get(key).push(t);
       }
-      const rank = groupRanker();
+      const rank = groupOrder(groups);
       const ranks = new Map(order.map((key, i) => [key, rank(key) * 1e6 + i]));
       order.sort((a, b) => ranks.get(a) - ranks.get(b));
       const now = Date.now();

@@ -2309,6 +2309,8 @@ export class AgentHost {
     if (patch.scope?.kind === "page" && patch.scope.ref) store.promoteDraft(patch.scope.ref, { activate: false });
     if (typeof patch.pinned === "boolean") next.pinned = patch.pinned;
     if (typeof patch.archived === "boolean") {
+      if (patch.archived && !thread.archived) next.archivedAt = Date.now();
+      if (!patch.archived) delete next.archivedAt;
       next.archived = patch.archived;
       delete next.archivedWith;
     }
