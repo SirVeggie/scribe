@@ -301,7 +301,7 @@
     listSpace: undefined,
     search: "",
     hidePageThreads: localStorage.getItem(LS.hidePage) !== "0",
-    /** The floating chat's picker keeps its own Show workers switch, starting from the sidebar's. */
+    /** The floating chat's picker keeps its own Workers switch, starting from the sidebar's. */
     dockHidePageThreads: (localStorage.getItem(LS.dockHidePage) ?? localStorage.getItem(LS.hidePage)) !== "0",
     /** Extra rows revealed per grouping key via "Show 10 more". */
     groupExtra: new Map(),
@@ -2175,7 +2175,7 @@
       const used = el("div", "ag-ws-used");
       const withThreads = opts.used === false || files ? [] : threadWorkspaces();
       if (withThreads.length) {
-        const usedHeading = helpHeading("Workspaces with threads", "Counts include all non-archived threads, including inactive workers and helpers nested under their parent threads. With Show workers off, a workspace containing only inactive workers can be absent from the thread list. Search for the folder path in the Workspaces thread list to find its threads, including workers, helpers, and older threads.");
+        const usedHeading = helpHeading("Workspaces with threads", "Counts include all non-archived threads, including inactive workers and helpers nested under their parent threads. With Workers off, a workspace containing only inactive workers can be absent from the thread list. Search for the folder path in the Workspaces thread list to find its threads, including workers, helpers, and older threads.");
         usedHeading.classList.add("ag-ws-used-label");
         used.append(usedHeading);
         for (const { path: dir, n } of withThreads) {
@@ -8334,10 +8334,10 @@
 
   const WORKERS_TIP = "Running workers and workers waiting for input always show. This also shows inactive threads started by a page (board workers).";
 
-  /** Show workers for the sidebar and full-window list, or (dock) the floating chat's picker. */
+  /** The Workers switch for the sidebar and full-window list, or (dock) the floating chat's picker. */
   function showWorkersToggle(changed, dock = false) {
     const key = dock ? "dockHidePageThreads" : "hidePageThreads";
-    return listSwitch("Show workers", !S[key], () => {
+    return listSwitch("Workers", !S[key], () => {
       S[key] = !S[key];
       localStorage.setItem(dock ? LS.dockHidePage : LS.hidePage, S[key] ? "1" : "0");
       if (!dock) renderLists();
@@ -8790,7 +8790,7 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
         container.agFill();
         return searchHelpers();
       }, "Also find helper threads, the chats another thread handed work to");
-      tools.append(el("span", "ag-list-tools-label", "Order"), picker, helpers);
+      tools.append(el("span", "ag-list-tools-label", "Order"), picker, helpers, showWorkersToggle());
     } else {
       // Threads started in the active space (#260), once the user has spaces. The floating chat follows it too.
       if (space) tools.append(space);
@@ -8877,6 +8877,8 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
       // A search from Workspaces finds every thread; only Here keeps to its own (#1096).
       if (S.filter === "workspaces" && !q) threads = threads.filter((t) => workspaceDir(t) || t.scope.kind === "workspace");
       if (q && !searchHelpers()) threads = threads.filter((t) => !t.helperOf);
+      // Workers off: a search leaves out idle worker threads too, as the list does (#1096).
+      if (q && S.hidePageThreads) threads = threads.filter((t) => !t.fromPage || t.status !== "idle" || t.pinned || t.id === currentId);
       const hiddenDirs = hiddenWorkspaceKeys();
       if (q) threads = rankedThreads(threads, q, searchRank()).map((row) => row.thread);
       // A hidden workspace's threads only come up in a search.
