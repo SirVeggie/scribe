@@ -28,6 +28,7 @@
     collapsed: "scribe.agent.collapsedGroups",
     fullSide: "scribe.agent.fullSideWidth",
     searchRank: "scribe.agent.searchRank",
+    searchHelpers: "scribe.agent.searchHelpers",
   };
   /** What Enter on an empty composer does with a queued message while a turn runs. */
   const EMPTY_ENTER = [
@@ -1446,6 +1447,10 @@
   function searchRank() {
     const id = localStorage.getItem(LS.searchRank);
     return SEARCH_RANKS.some((r) => r.id === id) ? id : "match";
+  }
+  /** Whether a thread list search finds helper threads too; off by default. */
+  function searchHelpers() {
+    return localStorage.getItem(LS.searchHelpers) === "1";
   }
   const SEARCH_RECENT_HALF_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -8729,15 +8734,14 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
     newBtn.append(icon("plus"), el("span", null, "New"));
     // Toolbox row above the threads: list toggles that change which rows show, or how.
     const tools = el("div", "ag-list-tools");
-    // Threads started in the active space (#260), once the user has spaces. The floating chat follows it too.
-    if (S.listSpace) {
-      tools.append(listSwitch("Space", S.spaceOnly, () => {
-        S.spaceOnly = !S.spaceOnly;
-        saveSpaceList();
-        renderLists();
-        return S.spaceOnly;
-      }, "Only threads started in this space, here and in the floating chat"));
-    }
+    const space = S.listSpace
+      ? listSwitch("Space", S.spaceOnly, () => {
+          S.spaceOnly = !S.spaceOnly;
+          saveSpaceList();
+          renderLists();
+          return S.spaceOnly;
+        }, "Only threads started in this space, here and in the floating chat")
+      : null;
     const compact = listSwitch("Compact", compactThreads(), () => {
       sharedPrefs().setItem(LS.compact, compactThreads() ? "0" : "1");
       renderLists();
@@ -8767,12 +8771,21 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
       // The app's own dropdown, as elsewhere in Scribe.
       const picker = window.createSelect ? window.createSelect(rank) : rank;
       picker.classList.add("ag-search-rank");
-      tools.append(el("span", "ag-list-tools-label", "Order"), picker);
+      const helpers = listSwitch("Helpers", searchHelpers(), () => {
+        localStorage.setItem(LS.searchHelpers, searchHelpers() ? "0" : "1");
+        container.agFill();
+        return searchHelpers();
+      }, "Also find helper threads, the chats another thread handed work to");
+      tools.append(el("span", "ag-list-tools-label", "Order"), picker, helpers);
     } else {
+      // Threads started in the active space (#260), once the user has spaces. The floating chat follows it too.
+      if (space) tools.append(space);
       tools.append(showWorkersToggle(), compact);
       // The Recent filter is that list already.
       if (S.filter !== "recent") tools.append(recent);
     }
+    // Searching: Order, Helpers, then Space (#1096).
+    if (space && S.search.trim()) tools.append(space);
     const oldTools = top.querySelector(".ag-list-tools");
     if (oldTools) window.scribeSyncChildren(oldTools, [...tools.childNodes]);
     window.scribeSyncChildren(top, [search, seg, newBtn, oldTools || tools, ...movedBanners()]);
@@ -8847,7 +8860,9 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
       const spaceId = spaceFilterId();
       if (spaceId) threads = threads.filter((t) => t.space === spaceId);
       // Threads with no scope at all group here too, under No workspace.
-      if (S.filter === "workspaces") threads = threads.filter((t) => workspaceDir(t) || t.scope.kind === "workspace");
+      // A search from Workspaces finds every thread; only Here keeps to its own (#1096).
+      if (S.filter === "workspaces" && !q) threads = threads.filter((t) => workspaceDir(t) || t.scope.kind === "workspace");
+      if (q && !searchHelpers()) threads = threads.filter((t) => !t.helperOf);
       const hiddenDirs = hiddenWorkspaceKeys();
       if (q) threads = rankedThreads(threads, q, searchRank()).map((row) => row.thread);
       // A hidden workspace's threads only come up in a search.
