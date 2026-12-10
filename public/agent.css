@@ -216,6 +216,91 @@ html.tight-small .agent-pane {
   mask-image: linear-gradient(to bottom, transparent, #000 14px);
 }
 
+/* ----- find in thread (#1097) ----- */
+.ag-find {
+  order: 99;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ag-find-box {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ag-find-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 32px 0 8px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  outline: none;
+}
+
+.ag-find-input:focus {
+  border-color: var(--accent);
+}
+
+.ag-find-input.bad {
+  border-color: var(--danger);
+}
+
+.ag-find-box > .ag-find-regex {
+  position: absolute;
+  right: 3px;
+  width: 24px;
+  height: 22px;
+  border-radius: 4px;
+}
+
+.ag-find-re {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+}
+
+.ag-find-regex[aria-pressed="true"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.ag-find-count {
+  padding: 0 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-find-up {
+  transform: rotate(-90deg);
+}
+
+.ag-find-down {
+  transform: rotate(90deg);
+}
+
+::highlight(ag-find) {
+  background-color: color-mix(in srgb, #f5c542 35%, transparent);
+  color: inherit;
+}
+
+::highlight(ag-find-current) {
+  background-color: #f5a524;
+  color: #111;
+}
+
 .ag-thead-top {
   display: flex;
   align-items: center;

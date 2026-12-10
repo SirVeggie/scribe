@@ -3749,7 +3749,8 @@
         this.helperOrbFx?.setProvider(s.provider);
         this.helperOrb.setAttribute("aria-label", `Model: ${modelLabel(s.provider, s.model)}`);
       }
-      this.header.replaceChildren();
+      // The find bar (#1097) stays in place, so its field keeps focus while the header redraws.
+      for (const node of [...this.header.childNodes]) if (node !== this.find?.bar) node.remove();
       const top = el("div", "ag-thead-top");
       if (this.variant === "side") {
         top.append(
@@ -4653,6 +4654,175 @@
       if (this.expanded.has(key)) this.expanded.delete(key);
       else this.expanded.add(key);
       node.classList.toggle(cls, this.expanded.has(key));
+    }
+
+    /* ----- find in thread (#1097): Ctrl+F searches the user's messages and the agent's answers ----- */
+
+    openFind() {
+      if (this.floating) return false;
+      if (!this.find) {
+        const bar = el("div", "ag-find");
+        const box = el("div", "ag-find-box");
+        const input = el("input", "ag-find-input");
+        input.type = "text";
+        input.placeholder = "Find in thread";
+        input.spellcheck = false;
+        input.setAttribute("aria-label", "Find in thread");
+        const count = el("span", "ag-find-count");
+        const regex = button(el("span", "ag-find-re", ".*"), "ag-icon-btn ag-find-regex", () => this.toggleFindRegex(), "Regular expression (Alt+X)");
+        regex.setAttribute("aria-pressed", "false");
+        const prev = button(icon("chevron", "ag-ico ag-find-up"), "ag-icon-btn", () => this.findStep(-1), "Previous match (Shift+F3)");
+        const next = button(icon("chevron", "ag-ico ag-find-down"), "ag-icon-btn", () => this.findStep(1), "Next match (F3)");
+        const close = button(icon("close"), "ag-icon-btn", () => this.closeFind(), "Close (Esc)");
+        box.append(input, regex);
+        bar.append(box, count, prev, next, close);
+        input.addEventListener("input", () => this.runFind(true));
+        input.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            this.closeFind();
+          } else if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault();
+            this.findStep(event.shiftKey ? -1 : 1);
+          } else if (event.altKey && !event.ctrlKey && !event.metaKey && (event.code === "KeyX" || event.key.toLowerCase() === "x")) {
+            event.preventDefault();
+            this.toggleFindRegex();
+          }
+        });
+        this.find = { bar, input, count, regex, matches: [], at: -1, regex: false, timer: 0, observer: null };
+      }
+      const f = this.find;
+      if (!f.bar.isConnected) {
+        // A row the header grows below the title and scope.
+        this.header.append(f.bar);
+        f.observer = new MutationObserver(() => {
+          clearTimeout(f.timer);
+          f.timer = setTimeout(() => this.runFind(false), 150);
+        });
+        f.observer.observe(this.transcript, { childList: true, subtree: true, characterData: true });
+        this.runFind(false);
+      }
+      f.input.focus();
+      f.input.select();
+      return true;
+    }
+
+    closeFind() {
+      const f = this.find;
+      if (!f?.bar.isConnected) return;
+      f.observer?.disconnect();
+      clearTimeout(f.timer);
+      f.bar.remove();
+      f.matches = [];
+      f.at = -1;
+      paintFind();
+      this.focus();
+    }
+
+    findOpen() {
+      return Boolean(this.find?.bar.isConnected);
+    }
+
+    toggleFindRegex() {
+      const f = this.find;
+      f.regex = !f.regex;
+      f.bar.querySelector(".ag-find-regex").setAttribute("aria-pressed", String(f.regex));
+      this.runFind(true);
+    }
+
+    /** Matches the query in the transcript's user messages and answers (not tools or reasoning). */
+    runFind(jump) {
+      const f = this.find;
+      const query = f.input.value;
+      let pattern = null;
+      f.input.classList.remove("bad");
+      if (query) {
+        try {
+          pattern = new RegExp(f.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+        } catch {
+          f.input.classList.add("bad");
+        }
+      }
+      const old = f.matches[f.at];
+      const matches = [];
+      if (pattern) {
+        for (const node of this.transcript.querySelectorAll(".ag-user-text, .ag-turn-body > .ag-md")) {
+          const texts = [];
+          let full = "";
+          const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+          for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+            texts.push({ node: t, start: full.length });
+            full += t.data;
+          }
+          const at = (offset, end) => {
+            let i = texts.length - 1;
+            // An end offset belongs to the text node it closes, a start offset to the one it opens.
+            while (i > 0 && (end ? texts[i].start >= offset : texts[i].start > offset)) i -= 1;
+            return [texts[i].node, offset - texts[i].start];
+          };
+          pattern.lastIndex = 0;
+          for (let m = pattern.exec(full); m; m = pattern.exec(full)) {
+            if (!m[0].length) {
+              pattern.lastIndex += 1;
+              continue;
+            }
+            const range = document.createRange();
+            range.setStart(...at(m.index, false));
+            range.setEnd(...at(m.index + m[0].length, true));
+            matches.push({ range, node });
+            if (matches.length >= 5000) break;
+          }
+        }
+      }
+      f.matches = matches;
+      if (jump) {
+        // A new query starts from the first match at or below the top of the view.
+        const top = this.scroll.getBoundingClientRect().top;
+        const below = matches.findIndex((m) => m.range.getBoundingClientRect().bottom >= top && m.range.getClientRects().length);
+        f.at = matches.length ? Math.max(0, below) : -1;
+      } else {
+        // The transcript changed: stay on the same match where it still exists.
+        const same = old ? matches.findIndex((m) => m.node === old.node && m.range.startOffset === old.range.startOffset) : -1;
+        f.at = same >= 0 ? same : matches.length ? Math.min(Math.max(f.at, 0), matches.length - 1) : -1;
+      }
+      this.paintFindCount();
+      paintFind();
+      if (jump && f.at >= 0) this.revealFind();
+    }
+
+    findStep(dir) {
+      const f = this.find;
+      if (!f?.matches.length) return;
+      f.at = (f.at + dir + f.matches.length) % f.matches.length;
+      this.paintFindCount();
+      paintFind();
+      this.revealFind();
+    }
+
+    paintFindCount() {
+      const f = this.find;
+      f.count.textContent = !f.input.value ? "" : f.input.classList.contains("bad") ? "Bad pattern" : f.matches.length ? `${f.at + 1} of ${f.matches.length}` : "No results";
+    }
+
+    /** Scroll the current match into the middle of the view, opening a folded turn or long message first. */
+    revealFind() {
+      const match = this.find.matches[this.find.at];
+      if (!match) return;
+      const turn = match.node.closest(".ag-turn");
+      if (turn && !turn.classList.contains("latest") && !turn.classList.contains("open") && match.node.closest(".ag-answer-earlier")) {
+        turn.querySelector(":scope > .ag-turn-body > .ag-sum")?.click();
+      }
+      const content = match.node.closest(".ag-user-content");
+      if (content?.classList.contains("long") && !content.classList.contains("expanded")) content.querySelector(".ag-user-expand")?.click();
+      this.stopStickAnim();
+      this.stick = false;
+      const rect = match.range.getBoundingClientRect();
+      const view = this.scroll.getBoundingClientRect();
+      if (!rect.height) return;
+      if (rect.top < view.top + 40 || rect.bottom > view.bottom - 20) {
+        this.scroll.scrollTop += rect.top - view.top - (view.height - rect.height) / 2;
+      }
     }
 
     /**
@@ -10794,6 +10964,30 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
     return roots.flatMap((view) => view.helperView?.root.isConnected ? [view, view.helperView] : [view]);
   }
 
+  /** Highlights every open find bar's matches (#1097); the names are page-wide, so all views paint together. */
+  function paintFind() {
+    if (!window.CSS?.highlights || typeof Highlight !== "function") return;
+    const all = [];
+    const current = [];
+    for (const view of views()) {
+      const f = view.find;
+      if (!f?.bar.isConnected) continue;
+      f.matches.forEach((m, i) => (i === f.at ? current : all).push(m.range));
+    }
+    CSS.highlights.set("ag-find", new Highlight(...all));
+    CSS.highlights.set("ag-find-current", new Highlight(...current));
+  }
+
+  /** The non-floating chat view holding focus, for Ctrl+F and F3. */
+  function findView() {
+    const active = document.activeElement;
+    for (const view of views()) {
+      const inner = view.helperView?.root.isConnected && view.helperView.root.contains(active) ? view.helperView : view;
+      if (inner.root.contains(active) && inner.root.isConnected && !inner.floating) return inner;
+    }
+    return null;
+  }
+
   function renderLists() {
     sidebar.renderList();
     full.renderList();
@@ -14626,7 +14820,20 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
       run(action.slice("agent-".length));
       return;
     }
+    if (event.key === "F3" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const view = findView();
+      if (view?.findOpen()) {
+        event.preventDefault();
+        view.findStep(event.shiftKey ? -1 : 1);
+      }
+      return;
+    }
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    if ((event.code === "KeyF" || String(event.key || "").toLowerCase() === "f") && !event.shiftKey) {
+      const view = findView();
+      if (view?.thread() && view.openFind()) event.preventDefault();
+      return;
+    }
     if (event.key === "ArrowUp" && !event.shiftKey && (dockFocused() || sideFocused())) {
       run("up");
     } else if (event.key === "ArrowDown" && !event.shiftKey && (S.fullOpen || dockFocused())) {
