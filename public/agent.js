@@ -8667,6 +8667,20 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
     const search = oldSearch || el("input", "ag-input small");
     search.type = "search";
     search.placeholder = "Search threads";
+    // Our own clear button over the field's whole right end: the native one only reacts on its glyph (#1096).
+    let searchBox = search.parentElement?.classList.contains("ag-search") ? search.parentElement : null;
+    if (!searchBox) {
+      searchBox = el("div", "ag-search");
+      const clear = button(icon("close"), "ag-search-clear", () => {
+        search.value = "";
+        search.dispatchEvent(new Event("input"));
+        search.focus();
+      }, "Clear search");
+      clear.tabIndex = -1;
+      // Keep the focus in the field.
+      clear.onmousedown = (event) => event.preventDefault();
+      searchBox.append(search, clear);
+    }
     search.value = S.search;
     search.oninput = () => {
       const was = Boolean(S.search.trim());
@@ -8788,7 +8802,7 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
     if (space && S.search.trim()) tools.append(space);
     const oldTools = top.querySelector(".ag-list-tools");
     if (oldTools) window.scribeSyncChildren(oldTools, [...tools.childNodes]);
-    window.scribeSyncChildren(top, [search, seg, newBtn, oldTools || tools, ...movedBanners()]);
+    window.scribeSyncChildren(top, [searchBox, seg, newBtn, oldTools || tools, ...movedBanners()]);
     // The list and its unchanged rows stay in the page: a rebuilt row loses its hover and blinks (#407).
     const list = container.querySelector(":scope > .ag-list") || el("div", "ag-list");
     // Keep the floating scrollbar's surface class when refreshing the existing list.
