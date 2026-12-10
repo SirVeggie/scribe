@@ -4674,6 +4674,8 @@
         const prev = button(icon("chevron", "ag-ico ag-find-up"), "ag-icon-btn", () => this.findStep(-1), "Previous match (Shift+F3)");
         const next = button(icon("chevron", "ag-ico ag-find-down"), "ag-icon-btn", () => this.findStep(1), "Next match (F3)");
         const close = button(icon("close"), "ag-icon-btn", () => this.closeFind(), "Close (Esc)");
+        // Clicking the toggle or the arrows keeps typing in the field.
+        for (const b of [regex, prev, next]) b.addEventListener("mousedown", (event) => event.preventDefault());
         box.append(input, regex);
         bar.append(box, count, prev, next, close);
         input.addEventListener("input", () => this.runFind(true));
@@ -4728,6 +4730,7 @@
       const f = this.find;
       f.regex = !f.regex;
       f.bar.querySelector(".ag-find-regex").setAttribute("aria-pressed", String(f.regex));
+      f.input.focus();
       this.runFind(true);
     }
 
