@@ -366,6 +366,23 @@ fn quit(app: &AppHandle) {
     app.exit(0);
 }
 
+/// Quit as the tray's Quit does when the session ends (SIGTERM from systemd on logout), or on Ctrl+C
+/// or a closed terminal. Killed outright, the layout went unsaved and the webview lost its storage
+/// writes that hadn't reached disk yet, like the agent sidebar's width.
+#[cfg(target_os = "linux")]
+fn quit_on_signals(app: &AppHandle) {
+    const SIGHUP: i32 = 1;
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+    for signal in [SIGHUP, SIGINT, SIGTERM] {
+        let app = app.clone();
+        gtk::glib::unix_signal_add_local(signal, move || {
+            quit(&app);
+            gtk::glib::ControlFlow::Break
+        });
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
 
@@ -395,6 +412,8 @@ fn main() {
         .setup(move |app| {
             #[cfg(windows)]
             audio_sessions::start();
+            #[cfg(target_os = "linux")]
+            quit_on_signals(app.handle());
             let daemon_error = board::ensure_daemon().err();
             app.manage(DaemonError(Mutex::new(daemon_error)));
             let open_from_agents = board::read_registration().is_none_or(|registration| registration.open_from_agents);
