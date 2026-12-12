@@ -12,26 +12,25 @@ name = "scribe"
 path = "src/main.rs"
 
 [build-dependencies]
-tauri-build = { version = "2.7", features = [] }
+tauri-build = { version = "3.0.0-alpha.4", features = [] }
 
 [dependencies]
-tauri = { version = "2.12", features = ["tray-icon"] }
-tauri-plugin-single-instance = "2.5"
+tauri = { version = "3.0.0-alpha.6", features = ["tray-icon"] }
+tauri-plugin-single-instance = "3.0.0-alpha.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rfd = { version = "0.16", default-features = false, features = ["gtk3"] }
+# The XDG portal on Linux: the CEF runtime runs GTK 4, and a GTK 3 dialog would load both into one process.
+rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "async-std"] }
 
 [target.'cfg(windows)'.dependencies]
+tauri-runtime-wry = "3.0.0-alpha.6"
 base64 = "0.22"
 webview2-com = "0.39"
 windows-core = "0.62"
 windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Variant", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell_PropertiesSystem"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = "2.0"
-gtk = "0.18"
-# The StatusNotifierItem tray, which tells a left click (open) from a right click (menu); AppIndicator can't.
-tray-icon = { version = "0.25", features = ["ksni"] }
+tauri-runtime-cef = "3.0.0-alpha.7"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

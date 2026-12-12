@@ -145,16 +145,6 @@ pub fn start_sounds<R: Runtime>(app: &AppHandle<R>) {
         .visible(false)
         .skip_taskbar(true)
         .build();
-    #[cfg(target_os = "linux")]
-    if let Ok(window) = &built {
-        use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
-        // It draws nothing, so it needs no GPU.
-        let _ = window.with_webview(|webview| {
-            if let Some(settings) = WebViewExt::settings(&webview.inner()) {
-                settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
-            }
-        });
-    }
     if let Err(err) = built {
         eprintln!("Could not start the tray's sound page: {err}");
     }

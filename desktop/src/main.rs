@@ -11,16 +11,10 @@ mod downloads;
 mod drops;
 #[cfg(windows)]
 mod embeds;
-#[cfg(target_os = "linux")]
-mod frame_rate;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(windows)]
 mod keys;
 mod layout;
 mod startup;
-#[cfg(target_os = "linux")]
-mod top_nav;
-#[cfg(target_os = "linux")]
-mod vblank;
 mod tray;
 
 use std::sync::Mutex;
@@ -107,18 +101,18 @@ pub(crate) struct KeyBinding {
 
 #[tauri::command]
 fn key_map(bindings: Vec<KeyBinding>) {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(windows)]
     keys::set_key_map(bindings);
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(windows))]
     let _ = bindings;
 }
 
 /// The shell reports whether focus is in an embedded site, which gets the board's shortcuts natively.
 #[tauri::command]
 fn key_focus(window: WebviewWindow, embed: bool) {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(windows)]
     keys::set_embed_focus(window.label(), embed);
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(windows))]
     let _ = (window, embed);
 }
 
@@ -233,11 +227,7 @@ fn open_child(app: &AppHandle, id: &str, title: &str, at: Option<(f64, f64)>, or
     }
     let window = builder.build()?;
     #[cfg(target_os = "linux")]
-    {
-        top_nav::install(&window, allowed);
-        keys::install(&window);
-        frame_rate::install(&window);
-    }
+    let _ = allowed;
     // Stripped after the build for the same reason as the main window's.
     window.set_decorations(false)?;
     #[cfg(windows)]
@@ -313,11 +303,7 @@ fn build_main(app: &AppHandle, tab: Option<&str>) -> tauri::Result<WebviewWindow
         })
         .build()?;
     #[cfg(target_os = "linux")]
-    {
-        top_nav::install(&window, allowed);
-        keys::install(&window);
-        frame_rate::install(&window);
-    }
+    let _ = allowed;
     // Created with decorations and stripped here: a window built undecorated comes out a
     // caption-height taller than asked, and that extra height leaks into the saved layout.
     window.set_decorations(false)?;
@@ -383,10 +369,34 @@ fn quit_on_signals(app: &AppHandle) {
     }
 }
 
+/// Chromium (CEF) on Linux, WebView2 through wry on Windows.
+#[cfg(target_os = "linux")]
+fn runtime() -> tauri_runtime_cef::Cef {
+    use tauri_runtime_cef::{AutoplayPolicy, Cef, RemoteDebugging};
+    let mut cef = Cef::default().autoplay(AutoplayPolicy::NoUserGestureRequired);
+    // Spike: extra Chromium switches to try, as SCRIBE_CEF_ARGS="name=value,flag".
+    for arg in std::env::var("SCRIBE_CEF_ARGS").unwrap_or_default().split(',').filter(|arg| !arg.is_empty()) {
+        let (name, value) = arg.split_once('=').unwrap_or((arg, ""));
+        cef = cef.command_line_arg(name, (!value.is_empty()).then(|| value.to_string()));
+    }
+    // For measuring and debugging the board: SCRIBE_CEF_DEBUG_PORT=9222 opens Chrome's DevTools protocol on localhost.
+    match std::env::var("SCRIBE_CEF_DEBUG_PORT").ok().and_then(|port| port.parse().ok()) {
+        Some(port) => cef.remote_debugging(RemoteDebugging::Port { port, allowed_origins: Vec::new() }),
+        None => cef,
+    }
+}
+
+#[cfg(windows)]
+fn runtime() -> tauri_runtime_wry::Wry {
+    tauri_runtime_wry::Wry::default()
+}
+
+#[cfg_attr(target_os = "linux", tauri_runtime_cef::cef_entry_point)]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
 
     tauri::Builder::default()
+        .runtime(runtime())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let tab = board::tab_from_args(&argv);
             match app.get_webview_window(MAIN) {
