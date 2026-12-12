@@ -8,6 +8,7 @@ import { installSearchPack, MAX_PACK_ZIP_BYTES } from "./install.js";
 import { store } from "../store.js";
 import type { Tab } from "../types.js";
 import { identify } from "../callers.js";
+import { withDisplay } from "../display.js";
 import { assetUrl } from "../assets.js";
 import { pageAssetUrl } from "../pageAssets.js";
 import type { ImageHit, ScoredHit } from "./indexer.js";
@@ -154,7 +155,7 @@ export function searchRouter(ml: () => MlService = mlService, seeOf: SearchSee =
       fs.mkdirSync(folder, { recursive: true });
       const command = process.platform === "win32" ? "explorer.exe" : process.platform === "darwin" ? "open" : "xdg-open";
       // This is a user-requested folder window; hiding Explorer hides the window too.
-      const child = spawn(command, [folder], { stdio: "ignore", detached: true, windowsHide: false });
+      const child = spawn(command, [folder], { stdio: "ignore", detached: true, windowsHide: false, env: withDisplay() });
       child.once("error", err => { if (!res.headersSent) res.status(500).json({ error: err.message }); });
       child.once("spawn", () => { child.unref(); res.json({ ok: true }); });
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }

@@ -28,6 +28,7 @@ import { outputImages } from "../outputImages.js";
 import { policyFor } from "../access.js";
 import { detectWindowsSandbox, mxcConfig, mxcDenyPaths, mxcProfile } from "../codexMxc.js";
 import { authCommand } from "./authCommand.js";
+import { withDisplay } from "../../display.js";
 
 type ThreadItem = SdkThreadItem | { type: "image_generation"; id: string; status: string; savedPath?: string; result?: string; failure?: unknown };
 
@@ -173,7 +174,8 @@ export function cliEnv(): Record<string, string> {
 /** Login writes ~/.codex/auth.json; sessions still use Scribe's CODEX_HOME. */
 export function loginEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
+  // The CLI opens the browser itself: give it the desktop session a boot-started daemon lacks (#1101).
+  for (const [key, value] of Object.entries(withDisplay(env))) {
     if (value !== undefined && key !== "CODEX_HOME") out[key] = value;
   }
   return out;

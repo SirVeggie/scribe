@@ -19,6 +19,7 @@ import { threadToken } from "../../callers.js";
 import { outputImages } from "../outputImages.js";
 import { authCommand } from "./authCommand.js";
 import { assertAbsoluteDir } from "../claudeAccounts.js";
+import { withDisplay } from "../../display.js";
 import { VaultTokenError, vault } from "../../vault.js";
 import { scrubOutput, secretInput } from "../secretRefs.js";
 
@@ -329,7 +330,8 @@ export class ClaudeProvider implements AgentProvider {
     if (signal?.aborted) return Promise.resolve(false);
     const binary = claudeBinary();
     if (!binary) return Promise.reject(new Error("The Claude Code binary for this platform is not installed."));
-    const child = spawn(binary, ["auth", "login"], { stdio: [paste ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true, ...(dir ? { env: accountEnv(dir) } : {}) });
+    // `claude auth login` opens the browser itself: give it the desktop session a boot-started daemon lacks (#1101).
+    const child = spawn(binary, ["auth", "login"], { stdio: [paste ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true, env: withDisplay(dir ? accountEnv(dir) : process.env) });
     paste?.onChild(child);
     let output = "";
     let urlSent = false;
