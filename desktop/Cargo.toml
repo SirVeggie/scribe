@@ -31,6 +31,9 @@ windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tauri-runtime-cef = "3.0.0-alpha.7"
+# The SIGTERM/SIGINT/SIGHUP quit (main.rs quit_on_signals); glib 0.22 moved Unix signal sources to glib-unix.
+glib = "0.22"
+glib-unix = "0.22"
 # The monitors' scales from the compositor, which XWayland doesn't pass on to CEF (monitor_zoom.rs).
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }

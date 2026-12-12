@@ -376,9 +376,9 @@ fn quit_on_signals(app: &AppHandle) {
     const SIGTERM: i32 = 15;
     for signal in [SIGHUP, SIGINT, SIGTERM] {
         let app = app.clone();
-        gtk::glib::unix_signal_add_local(signal, move || {
+        glib_unix::unix_signal_add_local(signal, move || {
             quit(&app);
-            gtk::glib::ControlFlow::Break
+            glib::ControlFlow::Break
         });
     }
 }
