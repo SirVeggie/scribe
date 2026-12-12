@@ -29,6 +29,8 @@ if (!target) {
 }
 if (isLinux) linux.checkFolder(path.resolve(target));
 const installed = path.join(path.resolve(target), EXE);
+// Linux: the environment of the copy being replaced, for its restart.
+let sessionEnv;
 
 const env = requireToolchain(root);
 const tauriJs = tauriCli(root);
@@ -42,6 +44,16 @@ const build = spawnSync(process.execPath, [tauriJs, "build", "--no-bundle"], { c
 if (build.status !== 0) {
   console.error("Release build failed");
   process.exit(build.status ?? 1);
+}
+
+// Before the exe: the new one needs its libcef.so in place when it is restarted.
+if (isLinux) {
+  try {
+    linux.installCef(metadata.target_directory, path.dirname(installed));
+  } catch (error) {
+    console.error("Could not copy the CEF runtime:", error.message);
+    process.exit(1);
+  }
 }
 
 try {
@@ -84,7 +96,11 @@ function isRunning() {
 
 // Capture the actual paths, including an older executable name or another install folder.
 function runningApps() {
-  if (isLinux) return [...new Set(ownApps().map((app) => app.exe))];
+  if (isLinux) {
+    const apps = ownApps();
+    sessionEnv ??= apps.length ? linux.appEnv(apps[0].pid) : undefined;
+    return [...new Set(apps.map((app) => app.exe))];
+  }
   const names = processNames().map((name) => `'${path.parse(name).name}'`).join(",");
   const script = `$ErrorActionPreference = 'Stop'; $apps = @(Get-Process -Name ${names} -ErrorAction SilentlyContinue); $paths = @($apps | ForEach-Object { if (!$_.Path) { throw 'Cannot read the running desktop executable path' }; $_.Path } | Select-Object -Unique); ConvertTo-Json -InputObject $paths -Compress`;
   return JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true }));
@@ -94,7 +110,7 @@ function runningApps() {
 async function restartApp(executable, recovering) {
   if (recovering && runningApps().some((app) => isWindows ? app.toLowerCase() === executable.toLowerCase() : app === executable)) return;
   await new Promise((resolve, reject) => {
-    const child = spawn(executable, [], { detached: true, stdio: "ignore" });
+    const child = spawn(executable, [], { detached: true, stdio: "ignore", env: sessionEnv ?? process.env });
     child.once("error", reject);
     child.once("spawn", () => { child.unref(); resolve(); });
   });

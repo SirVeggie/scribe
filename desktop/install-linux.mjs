@@ -69,6 +69,66 @@ export function signal(apps, sig) {
   }
 }
 
+// What the CEF runtime loads from beside the exe (it has RUNPATH $ORIGIN); the rest of the CEF folder is build input.
+const CEF_FILES = [
+  "libcef.so",
+  "libvk_swiftshader.so",
+  "libvulkan.so.1",
+  "vk_swiftshader_icd.json",
+  "chrome-sandbox",
+  "chrome_100_percent.pak",
+  "chrome_200_percent.pak",
+  "resources.pak",
+  "icudtl.dat",
+  "v8_context_snapshot.bin",
+  "locales",
+];
+
+/** The CEF distribution cef-dll-sys unpacked for the latest release build. */
+function cefDistribution(targetDir) {
+  const builds = path.join(targetDir, "release", "build", "cef-dll-sys");
+  let newest;
+  for (const hash of fs.existsSync(builds) ? fs.readdirSync(builds) : []) {
+    const dir = path.join(builds, hash, "out", "cef_linux_x86_64");
+    if (!fs.existsSync(path.join(dir, "libcef.so"))) continue;
+    const built = fs.statSync(path.join(builds, hash)).mtimeMs;
+    if (!newest || built > newest.built) newest = { dir, built };
+  }
+  if (!newest) throw new Error(`No CEF distribution under ${builds}; did the release build run?`);
+  return newest.dir;
+}
+
+/**
+ * Copies the CEF runtime beside the installed exe. Each file is staged and renamed into place, so a
+ * running copy keeps the libcef.so it mapped; unchanged files (same size and time) are skipped.
+ */
+export function installCef(targetDir, folder) {
+  const source = cefDistribution(targetDir);
+  fs.mkdirSync(folder, { recursive: true });
+  let copied = 0;
+  const copy = (from, to) => {
+    const stat = fs.statSync(from);
+    if (stat.isDirectory()) {
+      fs.mkdirSync(to, { recursive: true });
+      for (const name of fs.readdirSync(from)) copy(path.join(from, name), path.join(to, name));
+      return;
+    }
+    try {
+      const old = fs.statSync(to);
+      if (old.size === stat.size && Math.trunc(old.mtimeMs) === Math.trunc(stat.mtimeMs)) return;
+    } catch {}
+    const staged = `${to}.tmp`;
+    // A reflink where the filesystem has them (btrfs): libcef.so alone is over a gigabyte.
+    fs.copyFileSync(from, staged, fs.constants.COPYFILE_FICLONE);
+    fs.chmodSync(staged, stat.mode & 0o777);
+    fs.utimesSync(staged, stat.atime, stat.mtime);
+    fs.renameSync(staged, to);
+    copied++;
+  };
+  for (const name of CEF_FILES) copy(path.join(source, name), path.join(folder, name));
+  console.log(copied ? `CEF runtime: ${copied} files from ${source}` : "CEF runtime: up to date");
+}
+
 /** Menu entry, icons and a command-line link for the installed exe. */
 export function integrate(root, installed) {
   const icons = path.join(dataHome(), "icons", "hicolor");
@@ -129,9 +189,10 @@ export function uninstall(folder = defaultFolder()) {
     ...(linked ? [link] : []),
     ...(isOurAutostart(exe) ? [autostartEntry()] : []),
   ];
+  files.push(...CEF_FILES.map((name) => path.join(folder, name)));
   for (const file of files) {
     if (fs.existsSync(file) || isSymlink(file)) {
-      fs.rmSync(file, { force: true });
+      fs.rmSync(file, { recursive: true, force: true });
       console.log(`Removed ${file}`);
     }
   }
@@ -177,4 +238,14 @@ function execArg(arg) {
 
 function quiet(command, args) {
   spawnSync(command, args, { stdio: "ignore" });
+}
+
+/** A running copy's environment, so a restart from a shell without the session's (Keeper, ssh) still finds the display. */
+export function appEnv(pid) {
+  try {
+    const pairs = fs.readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean);
+    return Object.fromEntries(pairs.map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]));
+  } catch {
+    return undefined;
+  }
 }
