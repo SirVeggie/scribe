@@ -377,7 +377,10 @@ fn quit_on_signals(app: &AppHandle) {
     for signal in [SIGHUP, SIGINT, SIGTERM] {
         let app = app.clone();
         glib_unix::unix_signal_add_local(signal, move || {
-            quit(&app);
+            // On a worker: this runs on the main thread outside the event loop's callback, where
+            // the CEF runtime's blocking window getters (layout::remember) would wait forever.
+            let app = app.clone();
+            std::thread::spawn(move || quit(&app));
             glib::ControlFlow::Break
         });
     }

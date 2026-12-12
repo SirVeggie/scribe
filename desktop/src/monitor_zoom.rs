@@ -21,7 +21,16 @@ static APPLIED: Mutex<Option<HashMap<String, (String, f64)>>> = Mutex::new(None)
 
 /// After a move or a page load: zoom the window for the monitor it is on now. `reload` applies
 /// the zoom again on the same monitor (a page load), where a move only acts on a monitor change.
+///
+/// Runs on a worker thread. CEF calls the page-load handler on the main thread but outside the
+/// event loop's callback, where the CEF runtime queues a blocking getter like `current_monitor`
+/// for the loop instead of answering it, so waiting for it there hangs the app (a blank window).
 pub fn follow<R: Runtime>(window: &WebviewWindow<R>, reload: bool) {
+    let window = window.clone();
+    std::thread::spawn(move || follow_now(&window, reload));
+}
+
+fn follow_now<R: Runtime>(window: &WebviewWindow<R>, reload: bool) {
     let Ok(Some(monitor)) = window.current_monitor() else { return };
     let Some(name) = monitor.name().cloned() else { return };
     let mut applied = APPLIED.lock().unwrap();
