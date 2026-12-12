@@ -288,7 +288,7 @@ test("Native rate snapshots keep flat prices, and price tiers by the call's prom
   assert.equal(modelRateSnapshot(model).origin, "unknown");
 });
 
-test("Pi payload/response hooks bracket a logical call but do not expose transport retries", async (t) => {
+test("Pi payload hook brackets a logical call; the response hook fires per transport attempt", async (t) => {
   const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scribe-pi-timing-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -311,5 +311,6 @@ test("Pi payload/response hooks bracket a logical call but do not expose transpo
     onResponse: () => { events.push("response"); },
   });
   assert.equal(reply.stopReason, "stop", reply.errorMessage);
-  assert.deepEqual(events, ["payload", "fetch", "fetch", "response"]);
+  // Since Pi 1.10 a retried attempt reports its response too; the last one is the reply.
+  assert.deepEqual(events, ["payload", "fetch", "response", "fetch", "response"]);
 });

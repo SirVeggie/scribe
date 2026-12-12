@@ -21,7 +21,7 @@ export type MessageTiming = {
   payloadObservedAt?: number;
   responseObservedAt?: number;
   endedAt: number;
-  /** Pi's payload/response hooks do not expose internal transport retry attempts. */
+  /** Pi's hooks don't count transport retry attempts (responseObservedAt is the last attempt's). */
   attempts: "unavailable";
 };
 export type CostRecord = {
