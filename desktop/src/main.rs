@@ -14,6 +14,8 @@ mod embeds;
 #[cfg(windows)]
 mod keys;
 mod layout;
+#[cfg(target_os = "linux")]
+mod monitor_zoom;
 mod startup;
 mod tray;
 
@@ -21,7 +23,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::ipc::CapabilityBuilder;
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadPayload};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub(crate) const MAIN: &str = "main";
@@ -202,6 +204,7 @@ fn open_child(app: &AppHandle, id: &str, title: &str, at: Option<(f64, f64)>, or
         .additional_browser_args(BROWSER_ARGS)
         .initialization_script(INIT_SCRIPT)
         .zoom_hotkeys_enabled(true)
+        .on_page_load(page_loaded)
         .disable_drag_drop_handler()
         .on_download(downloads::handle)
         .inner_size(CHILD_SIZE.0, CHILD_SIZE.1)
@@ -257,6 +260,16 @@ async fn daemon_status(app: AppHandle, start: bool) -> DaemonStatus {
     }
 }
 
+/// A loaded page is zoomed again to its monitor's scale (monitor_zoom.rs).
+fn page_loaded(window: WebviewWindow, payload: PageLoadPayload<'_>) {
+    #[cfg(target_os = "linux")]
+    if payload.event() == tauri::webview::PageLoadEvent::Finished {
+        monitor_zoom::follow(&window, true);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (window, payload);
+}
+
 /// The bundled page (splash/index.html) shown while the daemon is down, where Tauri serves it.
 fn offline_url() -> Url {
     let origin = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
@@ -279,6 +292,7 @@ fn build_main(app: &AppHandle, tab: Option<&str>) -> tauri::Result<WebviewWindow
         .additional_browser_args(BROWSER_ARGS)
         .initialization_script(INIT_SCRIPT)
         .zoom_hotkeys_enabled(true)
+        .on_page_load(page_loaded)
         // Let the board's HTML drop handlers receive files on Windows.
         .disable_drag_drop_handler()
         .on_download(downloads::handle)

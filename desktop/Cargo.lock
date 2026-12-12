@@ -4365,6 +4365,8 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-runtime-cef",
  "tauri-runtime-wry",
+ "wayland-client",
+ "wayland-protocols",
  "webview2-com",
  "windows",
  "windows-core",
