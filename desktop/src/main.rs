@@ -15,6 +15,8 @@ mod embeds;
 mod keys;
 mod layout;
 #[cfg(target_os = "linux")]
+mod idle_spin;
+#[cfg(target_os = "linux")]
 mod monitor_zoom;
 mod startup;
 mod tray;
@@ -440,7 +442,12 @@ fn main() {
             #[cfg(windows)]
             audio_sessions::start();
             #[cfg(target_os = "linux")]
-            quit_on_signals(app.handle());
+            {
+                quit_on_signals(app.handle());
+                if idle_spin::stop() == 0 {
+                    eprintln!("Found no CEF work source to remove; the main thread may spin while idle (idle_spin.rs)");
+                }
+            }
             let daemon_error = board::ensure_daemon().err();
             app.manage(DaemonError(Mutex::new(daemon_error)));
             let open_from_agents = board::read_registration().is_none_or(|registration| registration.open_from_agents);

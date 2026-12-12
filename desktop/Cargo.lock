@@ -4371,6 +4371,7 @@ dependencies = [
  "base64 0.22.1",
  "glib 0.22.11",
  "glib-unix",
+ "libc",
  "rfd",
  "serde",
  "serde_json",

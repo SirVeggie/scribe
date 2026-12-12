@@ -34,6 +34,8 @@ tauri-runtime-cef = "3.0.0-alpha.7"
 # The SIGTERM/SIGINT/SIGHUP quit (main.rs quit_on_signals); glib 0.22 moved Unix signal sources to glib-unix.
 glib = "0.22"
 glib-unix = "0.22"
+# Finding libcef.so's GLib work source that spins the main thread (idle_spin.rs).
+libc = "0.2"
 # The monitors' scales from the compositor, which XWayland doesn't pass on to CEF (monitor_zoom.rs).
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
