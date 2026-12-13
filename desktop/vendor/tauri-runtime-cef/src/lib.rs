@@ -43,6 +43,8 @@ mod window_builder;
 mod window_handle;
 
 pub use cef::sys::CEF_API_VERSION_LAST;
+/// Scribe patch (#1105): the app sees key presses before Chrome's reserved accelerators.
+pub use cef_impl::client::{PreKeyEvent, set_pre_key_hook};
 #[cfg(target_os = "macos")]
 pub use platform::macos::setup_application as prepare_macos_application;
 pub use runtime::*;

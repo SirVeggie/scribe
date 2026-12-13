@@ -2,11 +2,14 @@
 //!
 //! A cross-origin embed keeps its key events to itself, so neither the board page nor its
 //! injected key script ever sees them. WebView2 raises AcceleratorKeyPressed for the whole
-//! webview before any frame does (on Linux, WebKitGTK's key-press-event does the same), so the
-//! shortcuts are caught here instead, but only while focus is in such an embed (the shell reports
-//! it through `key_focus`). The board and Scribe's page frames get first refusal, as in a browser:
-//! pages that use a shortcut keep it, and the key script forwards the rest. Keys a browser keeps
-//! for itself (reload among them, which WebKitGTK has no key for at all) are caught here everywhere.
+//! webview before any frame does, so the shortcuts are caught here instead, but only while focus
+//! is in such an embed (the shell reports it through `key_focus`). The board and Scribe's page
+//! frames get first refusal, as in a browser: pages that use a shortcut keep it, and the key script
+//! forwards the rest. Keys a browser keeps for itself are caught here everywhere.
+//!
+//! On Linux, CEF's (patched, see vendor/tauri-runtime-cef) pre-key hook does the same, and also
+//! takes the keys Chrome style CEF would run itself before the page sees them (#1105): its Ctrl+W
+//! closed the browser and left the window black.
 
 use tauri::WebviewWindow;
 #[cfg(windows)]
@@ -56,6 +59,7 @@ fn embed_focused(label: &str) -> bool {
 
 /// Keys a browser keeps from pages (tabs, windows, reload), and the app's own window key.
 /// Everything else reaches the focused frame first unless that frame is an embed.
+#[cfg(any(windows, test))]
 fn reserved(shortcut: &Shortcut) -> bool {
     match shortcut {
         Shortcut::Compact | Shortcut::Reload => true,
@@ -87,8 +91,6 @@ fn known_bindings(bindings: Vec<KeyBinding>) -> Vec<KeyBinding> {
 const VK_TAB: u32 = 0x09;
 const VK_PRIOR: u32 = 0x21;
 const VK_NEXT: u32 = 0x22;
-#[cfg(any(target_os = "linux", test))]
-const VK_F1: u32 = 0x70;
 const VK_F5: u32 = 0x74;
 const VK_OEM_COMMA: u32 = 0xBC;
 
@@ -275,142 +277,81 @@ pub fn install(window: &WebviewWindow) {
     });
 }
 
-/// The key held down last, so auto-repeat runs a shortcut once (GDK 3 doesn't flag repeats).
-#[cfg(target_os = "linux")]
-static HELD: Mutex<Option<u16>> = Mutex::new(None);
-
-/// A GDK key as the Windows virtual key public/keymap.js binds, matched as keymap.js matches the
-/// event: letters by the character the layout types (by position on a non-Latin layout), digits
-/// and punctuation by position. `keyval` is the key's unshifted keyval, `keycode` its X keycode.
+/// Chords Chrome style CEF runs from its own accelerator table before the page sees them: close the
+/// tab (which destroys the browser and leaves the window black) or window, quit, new tab or window,
+/// reopen, and switch tabs. They never reach the board's key listener, so the shell takes them here
+/// whatever they are bound to, and runs the board action bound to them, if any.
 #[cfg(any(target_os = "linux", test))]
-fn virtual_key(keyval: u32, keycode: u16) -> Option<u32> {
-    const LETTERS: [(u16, &[u8]); 3] = [(24, b"QWERTYUIOP"), (38, b"ASDFGHJKL"), (52, b"ZXCVBNM")];
-    match keyval {
-        0x61..=0x7a => return Some(keyval - 0x20),
-        0x41..=0x5a => return Some(keyval),
-        // Tab, ISO_Left_Tab (Shift+Tab).
-        0xff09 | 0xfe20 => return Some(VK_TAB),
-        0x20 => return Some(0x20),
-        0xff0d | 0xff8d => return Some(0x0d),
-        0xff08 => return Some(0x08),
-        0xffff => return Some(0x2e),
-        0xff63 => return Some(0x2d),
-        0xff50 => return Some(0x24),
-        0xff57 => return Some(0x23),
-        0xff55 => return Some(VK_PRIOR),
-        0xff56 => return Some(VK_NEXT),
-        0xff51 => return Some(0x25),
-        0xff52 => return Some(0x26),
-        0xff53 => return Some(0x27),
-        0xff54 => return Some(0x28),
-        // F1..F24.
-        0xffbe..=0xffd5 => return Some(VK_F1 + (keyval - 0xffbe)),
-        _ => {}
+fn chrome_reserved(key: u32, ctrl: bool, shift: bool, alt: bool) -> bool {
+    if !ctrl || alt {
+        return false;
     }
-    match keycode {
-        10..=18 => Some(u32::from(b'1') + u32::from(keycode - 10)),
-        19 => Some(u32::from(b'0')),
-        20 => Some(0xbd),
-        21 => Some(0xbb),
-        34 => Some(0xdb),
-        35 => Some(0xdd),
-        47 => Some(0xba),
-        48 => Some(0xde),
-        49 => Some(0xc0),
-        // The apostrophe key on Nordic layouts sits where US has backslash (as in keymap.js).
-        51 => Some(if keyval == 0x5c || keyval == 0x7c { 0xdc } else { 0xde }),
-        59 => Some(VK_OEM_COMMA),
-        60 => Some(0xbe),
-        61 => Some(0xbf),
-        94 => Some(0xe2),
-        _ => LETTERS.iter().find_map(|(first, row)| {
-            let at = usize::from(keycode.checked_sub(*first)?);
-            row.get(at).map(|&letter| u32::from(letter))
-        }),
+    if key == VK_TAB || key == VK_PRIOR || key == VK_NEXT {
+        return !shift || key == VK_TAB;
+    }
+    match u8::try_from(key) {
+        Ok(b'W' | b'T' | b'N') => true,
+        Ok(b'Q') => shift,
+        _ => false,
     }
 }
 
-/// Drop the HTTP cache (disk + memory), then reload, as on Windows: a plain reload reuses cached embed HTML.
-#[cfg(target_os = "linux")]
-fn reload_dropping_http_cache(view: &webkit2gtk::WebView, reload: impl FnOnce() + Send + 'static) {
-    use webkit2gtk::{gio, glib, WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes};
-    match view.website_data_manager() {
-        Some(data) => data.clear(
-            WebsiteDataTypes::DISK_CACHE | WebsiteDataTypes::MEMORY_CACHE,
-            glib::TimeSpan::from_seconds(0),
-            None::<&gio::Cancellable>,
-            move |_| reload(),
-        ),
-        None => reload(),
+/// What the shell does with a key before CEF hands it to the page; true swallows it.
+#[cfg(any(target_os = "linux", test))]
+enum Linux {
+    /// Let the page (and Chrome, for keys it doesn't reserve) have it.
+    Pass,
+    /// Swallow it and do nothing (a repeat, or a Chrome key with no board action).
+    Swallow,
+    Run(Shortcut),
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_key(map: Option<&[KeyBinding]>, in_embed: bool, key: u32, ctrl: bool, shift: bool, alt: bool, repeat: bool) -> Linux {
+    let shortcut = shortcut_in(map, key, ctrl, shift, alt);
+    let take = match &shortcut {
+        // Chrome reloads the page itself; an embed reloads only its frame, through the board.
+        Some(Shortcut::Reload) => in_embed,
+        // The board's own listener never sees keys in a cross-origin embed.
+        Some(_) if in_embed => true,
+        Some(Shortcut::Compact) => true,
+        _ => chrome_reserved(key, ctrl, shift, alt),
+    };
+    match shortcut {
+        _ if !take => Linux::Pass,
+        Some(shortcut) if !repeat || repeats(&shortcut) => Linux::Run(shortcut),
+        _ => Linux::Swallow,
     }
 }
 
 #[cfg(target_os = "linux")]
-pub fn install(window: &WebviewWindow) {
-    use gtk::prelude::*;
-    use gtk::{gdk, glib::Propagation};
-    use webkit2gtk::WebViewExt;
+static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
-    let target = window.clone();
-    let _ = window.with_webview(move |webview| {
-        let view = webview.inner();
-        view.connect_key_release_event(|_, event| {
-            let mut held = HELD.lock().unwrap();
-            if *held == Some(event.hardware_keycode()) {
-                *held = None;
-            }
-            Propagation::Proceed
-        });
-        // Connected handlers run before WebKitGTK's own, which hands the key to the page.
-        view.connect_key_press_event(move |view, event| {
-            if event.is_modifier() {
-                return Propagation::Proceed;
-            }
-            let state = event.state();
-            let keycode = event.hardware_keycode();
-            // The key without Shift, so Ctrl+Shift+T reads T and Ctrl+Shift+Tab reads Tab.
-            let keyval = gdk::Keymap::for_display(&view.display())
-                .and_then(|keymap| {
-                    keymap.translate_keyboard_state(u32::from(keycode), gdk::ModifierType::empty(), i32::from(event.group()))
-                })
-                .map_or(*event.keyval(), |(keyval, ..)| keyval);
-            let Some(key) = virtual_key(keyval, keycode) else { return Propagation::Proceed };
-            let Some(shortcut) = shortcut_for(
-                key,
-                state.contains(gdk::ModifierType::CONTROL_MASK),
-                state.contains(gdk::ModifierType::SHIFT_MASK),
-                state.contains(gdk::ModifierType::MOD1_MASK),
-            ) else {
-                return Propagation::Proceed;
-            };
-            let in_embed = embed_focused(target.label());
-            if !in_embed && !reserved(&shortcut) {
-                return Propagation::Proceed;
-            }
-            let repeat = HELD.lock().unwrap().replace(keycode) == Some(keycode);
-            if repeat && !repeats(&shortcut) {
-                return Propagation::Stop;
-            }
+/// Catch the shell's keys in every window's webview, ahead of the page and of Chrome's accelerators.
+#[cfg(target_os = "linux")]
+pub fn install(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let _ = APP.set(app.clone());
+    tauri_runtime_cef::set_pre_key_hook(|event| {
+        let Ok(key) = u32::try_from(event.key) else { return false };
+        let in_embed = embed_focused(event.label);
+        let map = KEY_MAP.lock().unwrap().clone();
+        let shortcut = match linux_key(map.as_deref(), in_embed, key, event.ctrl, event.shift, event.alt, event.repeat) {
+            Linux::Pass => return false,
+            Linux::Swallow => return true,
+            Linux::Run(shortcut) => shortcut,
+        };
+        let label = event.label.to_owned();
+        // Off the CEF UI thread: window getters called there outside the event loop deadlock.
+        std::thread::spawn(move || {
+            let Some(window) = APP.get().and_then(|app| app.get_webview_window(&label)) else { return };
             match shortcut {
-                Shortcut::Reload if in_embed => {
-                    let window = target.clone();
-                    reload_dropping_http_cache(view, move || run_board_action(&window, "reload-frame"));
-                }
-                Shortcut::Reload => {
-                    let window = target.clone();
-                    reload_dropping_http_cache(view, move || {
-                        let _ = window.with_webview(|webview| webview.inner().reload());
-                    });
-                }
-                Shortcut::Compact => {
-                    let window = target.clone();
-                    // Leave the GTK handler before touching the window.
-                    std::thread::spawn(move || layout::toggle_compact(&window));
-                }
-                Shortcut::Board(action) => run_board_action(&target, &action),
+                Shortcut::Reload => run_board_action(&window, "reload-frame"),
+                Shortcut::Compact => layout::toggle_compact(&window),
+                Shortcut::Board(action) => run_board_action(&window, &action),
             }
-            Propagation::Stop
         });
+        true
     });
 }
 
@@ -465,18 +406,37 @@ mod tests {
     }
 
     #[test]
-    fn gdk_keys_read_as_the_virtual_keys_keymap_js_binds() {
-        // Letters by the layout's character, whatever their position (Dvorak's R is on US O).
-        assert_eq!(virtual_key(u32::from(b'r'), 32), Some(u32::from(b'R')));
-        // A non-Latin layout falls back to the position.
-        assert_eq!(virtual_key(0x6d6, 27), Some(u32::from(b'R')));
-        assert_eq!(virtual_key(0xfe20, 23), Some(VK_TAB));
-        assert_eq!(virtual_key(0xffc2, 71), Some(VK_F5));
-        assert_eq!(virtual_key(0x31, 10), Some(u32::from(b'1')));
-        assert_eq!(virtual_key(0x2c, 59), Some(VK_OEM_COMMA));
-        // Nordic ' on the US backslash key.
-        assert_eq!(virtual_key(0x27, 51), Some(0xde));
-        assert_eq!(virtual_key(0x5c, 51), Some(0xdc));
-        assert_eq!(virtual_key(0xffe1, 50), None);
+    fn chrome_keys_never_reach_chrome_on_linux() {
+        let run = |key: u32, shift: bool, repeat: bool| linux_key(None, false, key, true, shift, false, repeat);
+        assert!(matches!(run(u32::from(b'W'), false, false), Linux::Run(Shortcut::Board(a)) if a == "close-tab"));
+        assert!(matches!(run(u32::from(b'T'), true, false), Linux::Run(Shortcut::Board(a)) if a == "reopen"));
+        assert!(matches!(run(VK_TAB, true, false), Linux::Run(Shortcut::Board(a)) if a == "prev-tab"));
+        // Close window and quit have no board action, but must not reach Chrome either.
+        assert!(matches!(run(u32::from(b'W'), true, false), Linux::Swallow));
+        assert!(matches!(run(u32::from(b'Q'), true, false), Linux::Swallow));
+        // Held keys run once, except tab cycling.
+        assert!(matches!(run(u32::from(b'W'), false, true), Linux::Swallow));
+        assert!(matches!(run(VK_TAB, false, true), Linux::Run(_)));
+        // The page keeps keys Chrome doesn't reserve; Chrome reloads by itself.
+        assert!(matches!(run(u32::from(b'K'), false, false), Linux::Pass));
+        assert!(matches!(run(u32::from(b'A'), false, false), Linux::Pass));
+        assert!(matches!(run(u32::from(b'R'), false, false), Linux::Pass));
+        assert!(matches!(run(u32::from(b'M'), true, false), Linux::Run(Shortcut::Compact)));
+    }
+
+    #[test]
+    fn embeds_get_every_shortcut_natively_on_linux() {
+        let run = |key: u8, shift: bool| linux_key(None, true, u32::from(key), true, shift, false, false);
+        assert!(matches!(run(b'K', false), Linux::Run(Shortcut::Board(a)) if a == "agent-dock"));
+        assert!(matches!(run(b'R', false), Linux::Run(Shortcut::Reload)));
+        assert!(matches!(run(b'A', false), Linux::Pass));
+    }
+
+    #[test]
+    fn a_remapped_chrome_key_still_stays_away_from_chrome() {
+        let map = known_bindings(vec![KeyBinding { action: "palette".into(), key: u32::from(b'W'), ctrl: true, shift: false, alt: false }]);
+        assert!(matches!(linux_key(Some(&map), false, u32::from(b'W'), true, false, false, false), Linux::Run(Shortcut::Board(a)) if a == "palette"));
+        // Ctrl+T unbound: swallowed, so Chrome opens no tab.
+        assert!(matches!(linux_key(Some(&map), false, u32::from(b'T'), true, false, false, false), Linux::Swallow));
     }
 }

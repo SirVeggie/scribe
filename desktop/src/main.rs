@@ -11,7 +11,6 @@ mod downloads;
 mod drops;
 #[cfg(windows)]
 mod embeds;
-#[cfg(windows)]
 mod keys;
 mod layout;
 #[cfg(target_os = "linux")]
@@ -105,19 +104,13 @@ pub(crate) struct KeyBinding {
 
 #[tauri::command]
 fn key_map(bindings: Vec<KeyBinding>) {
-    #[cfg(windows)]
     keys::set_key_map(bindings);
-    #[cfg(not(windows))]
-    let _ = bindings;
 }
 
 /// The shell reports whether focus is in an embedded site, which gets the board's shortcuts natively.
 #[tauri::command]
 fn key_focus(window: WebviewWindow, embed: bool) {
-    #[cfg(windows)]
     keys::set_embed_focus(window.label(), embed);
-    #[cfg(not(windows))]
-    let _ = (window, embed);
 }
 
 #[tauri::command]
@@ -444,6 +437,7 @@ fn main() {
             #[cfg(target_os = "linux")]
             {
                 quit_on_signals(app.handle());
+                keys::install(app.handle());
                 if idle_spin::stop() == 0 {
                     eprintln!("Found no CEF work source to remove; the main thread may spin while idle (idle_spin.rs)");
                 }

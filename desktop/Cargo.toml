@@ -48,3 +48,8 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# Patched (#1105): a key hook ahead of Chrome's reserved accelerators, so Ctrl+W closes a tab
+# instead of the browser. See vendor/tauri-runtime-cef/src/cef_impl/client/keyboard.rs.
+[patch.crates-io]
+tauri-runtime-cef = { path = "vendor/tauri-runtime-cef" }
