@@ -2819,6 +2819,50 @@ export class BoardStore extends EventEmitter {
     return target;
   }
 
+  /**
+   * Move a page's tab to another space (#1107): it leaves the live strip (and any other space's
+   * strip), joins the target's strip at the front of its unpinned tabs, and the target becomes the
+   * page's origin space (madeIn), so that space's lens finds it.
+   */
+  moveTabToSpace(idOrKey: string, spaceId: string): Tab {
+    this.ensureSpaces();
+    const target = this.requireSpace(spaceId);
+    const located = this.locate(idOrKey);
+    if (!located || isAppTab(located.tab)) {
+      throw new Error(`tab not found: ${idOrKey}`);
+    }
+    const tab = located.tab;
+    if (tab.temp) {
+      throw new Error("a temporary page can't move to another space");
+    }
+    const pinned = located.where === "open" ? tab.pinned : (target.tabs.find((entry) => entry.id === tab.id)?.pinned ?? false);
+    tab.madeIn = target.id;
+    if (target.id === this.spaces.activeId) {
+      this.markDirty(tab.id);
+      this.persistSoon();
+      this.emit("tab_upserted", toMeta(tab), undefined, { activate: false, structural: false });
+      this.spacesChanged();
+      return tab;
+    }
+    for (const space of this.spaces.list) {
+      space.tabs = space.tabs.filter((entry) => entry.id !== tab.id);
+      if (space.activeId === tab.id) {
+        space.activeId = null;
+      }
+    }
+    const firstUnpinned = target.tabs.findIndex((entry) => !entry.pinned);
+    target.tabs.splice(pinned ? 0 : firstUnpinned < 0 ? target.tabs.length : firstUnpinned, 0, { id: tab.id, pinned });
+    if (located.where === "open") {
+      this.closeTab(tab.id);
+    } else {
+      this.markDirty(tab.id);
+      this.persistSoon();
+      this.emit("tab_upserted", toMeta(tab), undefined, { activate: false, structural: false });
+    }
+    this.spacesChanged();
+    return tab;
+  }
+
   /** The next or previous space in list order, wrapping. */
   cycleSpace(step: number): Space {
     this.ensureSpaces();

@@ -2104,6 +2104,7 @@ export async function startHttp(): Promise<http.Server> {
     store.updateSpace(req.params.sid, { name: req.body?.name, color: req.body?.color, home: req.body?.home, lens: req.body?.lens })
   ));
   app.post("/api/spaces/:sid/switch", spaceRoute((req) => store.switchSpace(req.params.sid)));
+  app.post("/api/spaces/:sid/tabs", spaceRoute((req) => store.moveTabToSpace(String(req.body?.tab ?? ""), req.params.sid)));
   app.post("/api/spaces/:sid/move", spaceRoute((req) => store.moveSpace(req.params.sid, Number(req.body?.index))));
   app.delete("/api/spaces/:sid", spaceRoute((req) => store.deleteSpace(req.params.sid)));
 

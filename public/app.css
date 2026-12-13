@@ -3223,6 +3223,15 @@ label.check,
   text-align: left;
 }
 
+.tab-menu .lib-picker-row.space .space-chip-dot {
+  margin: 0 3px;
+}
+
+.tab-menu .lib-picker-row.last-space {
+  margin-bottom: 5px;
+  box-shadow: 0 5px 0 -4px var(--border);
+}
+
 .lib-picker-row.create {
   color: var(--accent);
 }

@@ -238,3 +238,25 @@ test("a space's home folder takes the pages made in it, and the lens is kept (#2
   assert.throws(() => again.updateSpace(work.id, { home: "f_missing" }), /folder not found/);
   again.closeDb();
 });
+
+test("moving a tab to another space puts it in that strip and makes it its origin (#1107)", () => {
+  const store = loaded();
+  const a = page(store, "A");
+  const b = page(store, "B");
+  const main = (store.ensureSpaces(), store.spacesView().activeId!);
+  const work = store.createSpace({ name: "Work" });
+  store.switchSpace(work.id);
+  page(store, "W");
+  store.switchSpace(main);
+  store.moveTabToSpace(a, work.id);
+  assert.deepEqual(titles(store), ["B"]);
+  assert.equal(store.get(a)?.madeIn, work.id);
+  assert.ok(store.isClosed(a));
+  assert.deepEqual(store.spacesView().spaces.find((s) => s.id === work.id)!.tabs.map((t) => t.id).length, 2);
+  store.switchSpace(work.id);
+  assert.deepEqual(titles(store), ["A", "W"]);
+  store.switchSpace(main);
+  assert.deepEqual(titles(store), ["B"]);
+  assert.ok(b);
+  store.closeDb();
+});
