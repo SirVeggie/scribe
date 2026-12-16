@@ -6684,11 +6684,13 @@
         apBtn.append(icon("shield"), el("span", null, s.custom ? `${s.custom.name} · ${ap.label}` : ap.label));
         bar.append(apBtn);
       }
-      if (t?.effectivePermissions?.provider === s.provider) {
-        const p = t.effectivePermissions;
-        const mismatch = p.sandbox !== p.requestedSandbox || p.approval !== p.requestedApproval;
+      // Effective permissions show only when they differ from what was asked (#1108): the
+      // sandbox name on every Codex chat took composer space and wrapped the bar.
+      const perms = t?.effectivePermissions;
+      if (perms?.provider === s.provider && (perms.sandbox !== perms.requestedSandbox || perms.approval !== perms.requestedApproval)) {
+        const p = perms;
         const detail = `Filesystem: ${p.sandbox} (requested ${p.requestedSandbox}). Approvals: ${p.approval} (requested ${p.requestedApproval}). Reviewer: ${p.reviewer}. Board actions: ${p.boardActions}. Report pages: ${p.reports}. Tool availability is separate from filesystem access; provider approval still applies to page mutations.`;
-        const policy = button(`${mismatch ? "! " : ""}${p.sandbox}`, "ag-pill", (event) => placeHoverTip(event.currentTarget, noteTip(detail), 280));
+        const policy = button(`! ${p.sandbox}`, "ag-pill", (event) => placeHoverTip(event.currentTarget, noteTip(detail), 280));
         policy.setAttribute("aria-label", `Effective permissions: ${p.sandbox}`);
         policy.setAttribute("aria-description", detail);
         policy.dataset.permissions = detail;
