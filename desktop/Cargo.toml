@@ -12,20 +12,33 @@ name = "scribe"
 path = "src/main.rs"
 
 [build-dependencies]
-tauri-build = { version = "2.7", features = [] }
+tauri-build = { version = "3.0.0-alpha.4", features = [] }
 
 [dependencies]
-tauri = { version = "2.12", features = ["tray-icon"] }
-tauri-plugin-single-instance = "2.5"
+tauri = { version = "3.0.0-alpha.6", features = ["tray-icon"] }
+tauri-plugin-single-instance = "3.0.0-alpha.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rfd = { version = "0.16", default-features = false, features = ["gtk3"] }
+# The XDG portal on Linux: the CEF runtime runs GTK 4, and a GTK 3 dialog would load both into one process.
+rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "async-std"] }
 
 [target.'cfg(windows)'.dependencies]
+tauri-runtime-wry = "3.0.0-alpha.6"
 base64 = "0.22"
 webview2-com = "0.39"
 windows-core = "0.62"
 windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Variant", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell_PropertiesSystem"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tauri-runtime-cef = "3.0.0-alpha.7"
+# The SIGTERM/SIGINT/SIGHUP quit (main.rs quit_on_signals); glib 0.22 moved Unix signal sources to glib-unix.
+glib = "0.22"
+glib-unix = "0.22"
+# Finding libcef.so's GLib work source that spins the main thread (idle_spin.rs).
+libc = "0.2"
+# The monitors' scales from the compositor, which XWayland doesn't pass on to CEF (monitor_zoom.rs).
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
@@ -35,3 +48,8 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# Patched (#1105): a key hook ahead of Chrome's reserved accelerators, so Ctrl+W closes a tab
+# instead of the browser. See vendor/tauri-runtime-cef/src/cef_impl/client/keyboard.rs.
+[patch.crates-io]
+tauri-runtime-cef = { path = "vendor/tauri-runtime-cef" }

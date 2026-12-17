@@ -2059,7 +2059,7 @@ window.createLibrary = function createLibrary(host) {
       "sep",
       // Renaming happens in the Library row, which a temporary page doesn't have.
       !tab.temp && { label: "Rename", action: () => reveal(id, { rename: true }) },
-      { label: "Move to…", action: () => openMovePicker({ kind: "page", id }, point) },
+      { label: "Move to…", action: () => openMovePicker({ kind: "page", id }, point, { spaces: fromStrip }) },
       fromStrip && !tab.temp && { label: "Show in Library", action: () => reveal(id) },
       "sep",
       { label: "Export", action: () => host.downloadExport(id) },
@@ -2312,15 +2312,27 @@ window.createLibrary = function createLibrary(host) {
     render();
   }
 
-  /** "Move to…": a filterable folder list; typing a new name offers to create it. */
-  function openMovePicker(item, point) {
+  /**
+   * "Move to…": a filterable folder list; typing a new name offers to create it. From a tab, the
+   * other spaces come first (#1107): picking one moves the tab to that space's strip.
+   */
+  function openMovePicker(item, point, opts = {}) {
     closeMenu();
     const items = Array.isArray(item) ? item : [item];
     const excluded = new Set(items.filter((entry) => entry.kind === "folder").flatMap((entry) => [...subtree(entry.id)]));
     const parents = items.map((entry) => entry.kind === "folder" ? model.folderById.get(entry.id)?.parentId ?? null
       : folderOfPage(model.pageById.get(entry.id) || {}));
     const currentParent = parents.every((id) => id === parents[0]) ? parents[0] : undefined;
-    const entries = [{ id: null, name: "Library", path: "", depth: 0 }];
+    const tabId = !Array.isArray(item) && item.kind === "page" && opts.spaces && !host.findAny(item.id)?.temp ? item.id : null;
+    const activeSpace = host.space?.()?.id;
+    const spaceEntries = tabId
+      ? (host.spaces?.() || []).filter((space) => space.id !== activeSpace).map((space) => ({ space, name: space.name, path: space.name, depth: 0 }))
+      : [];
+    if (spaceEntries.length) {
+      spaceEntries[spaceEntries.length - 1].last = true;
+    }
+    const entries = [...spaceEntries, { id: null, name: "Library", path: "", depth: 0 }];
+    const isHere = (entry) => !entry.create && !entry.space && entry.id === currentParent;
     const walk = (parentId, depth) => {
       for (const folder of foldersOf(parentId)) {
         if (excluded.has(folder.id)) {
@@ -2336,7 +2348,7 @@ window.createLibrary = function createLibrary(host) {
     menu.classList.add("lib-picker");
     const input = document.createElement("input");
     input.type = "search";
-    input.placeholder = "Move to folder…";
+    input.placeholder = spaceEntries.length ? "Move to space or folder…" : "Move to folder…";
     input.spellcheck = false;
     const results = document.createElement("div");
     results.className = "lib-picker-list";
@@ -2346,6 +2358,17 @@ window.createLibrary = function createLibrary(host) {
     let shown = [];
     const choose = async (entry) => {
       closeMenu();
+      if (entry.space) {
+        const res = await send("POST", `/api/spaces/${encodeURIComponent(entry.space.id)}/tabs`, { tab: tabId, focused: host.activeId() });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          host.showNotice(json.error || "Could not move the tab");
+          return;
+        }
+        host.applySpaces?.(json);
+        host.showNotice(`Moved to ${entry.space.name}`);
+        return;
+      }
       let target = entry.id;
       if (entry.create) {
         const res = await send("POST", "/api/folders", { name: entry.create, parentId: null });
@@ -2363,8 +2386,8 @@ window.createLibrary = function createLibrary(host) {
     };
     const draw = () => {
       const text = input.value.trim().toLowerCase();
-      shown = text ? entries.filter((entry) => entry.id && entry.path.toLowerCase().includes(text)) : entries.slice();
-      if (text && !entries.some((entry) => entry.name.toLowerCase() === text)) {
+      shown = text ? entries.filter((entry) => (entry.id || entry.space) && entry.path.toLowerCase().includes(text)) : entries.slice();
+      if (text && !entries.some((entry) => !entry.space && entry.name.toLowerCase() === text)) {
         shown.push({ id: null, create: input.value.trim(), name: `New folder “${input.value.trim()}”`, depth: 0 });
       }
       active = Math.min(active, Math.max(0, shown.length - 1));
@@ -2373,13 +2396,19 @@ window.createLibrary = function createLibrary(host) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.role = "menuitem";
-        btn.className = "lib-picker-row" + (index === active ? " active" : "") + (entry.create ? " create" : "");
+        btn.className = "lib-picker-row" + (index === active ? " active" : "") + (entry.create ? " create" : "")
+          + (entry.space ? " space" : "") + (entry.last && !text ? " last-space" : "");
         btn.style.setProperty("--depth", String(text ? 0 : entry.depth));
-        const here = !entry.create && entry.id === currentParent;
+        const here = isHere(entry);
         btn.disabled = here;
         const icon = document.createElement("span");
-        icon.className = "lib-folder-icon";
-        icon.innerHTML = FOLDER_SVG;
+        if (entry.space) {
+          icon.className = "space-chip-dot";
+          icon.style.setProperty("--space", host.spaceColor?.(entry.space) || "var(--muted)");
+        } else {
+          icon.className = "lib-folder-icon";
+          icon.innerHTML = FOLDER_SVG;
+        }
         const label = document.createElement("span");
         label.className = "tab-title";
         label.textContent = text && entry.path ? entry.path : entry.name;
@@ -2416,7 +2445,7 @@ window.createLibrary = function createLibrary(host) {
       } else if (event.key === "Enter") {
         event.preventDefault();
         const entry = shown[active];
-        if (entry && !(entry.id === currentParent && !entry.create)) {
+        if (entry && !isHere(entry)) {
           choose(entry);
         }
       }

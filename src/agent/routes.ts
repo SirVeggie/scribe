@@ -5,6 +5,7 @@ import { listPermissions, setRules } from "./permissions.js";
 import { McpPermissions } from "./mcpPermissions.js";
 import type { AgentHost } from "./host.js";
 import { identify } from "../callers.js";
+import { hasDisplay } from "../display.js";
 import { toMeta } from "../types.js";
 import { browserHttpStatus, ensureBrowserView, browserControl, browserNavigate, browserUserTabs, browserFit, browserInput, browserViews, closeThreadBrowser, watchBrowser, type BrowserInput } from "../browser.js";
 import { diffPatch, findRepo, workingChanges } from "./git.js";
@@ -81,9 +82,9 @@ function writableMcpFile(): McpFile {
  * callback can't be reached: a paired device's UI, the web listener (a phone signed in through the web),
  * or a Linux daemon with no display, where the CLI can't open a browser itself.
  */
-export function loginFromAway(caller: { device?: string; web?: true }, platform: string = process.platform, env: NodeJS.ProcessEnv = process.env): boolean {
+export function loginFromAway(caller: { device?: string; web?: true }, desktop: () => boolean = () => hasDisplay()): boolean {
   if (caller.device || caller.web) return true;
-  return platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY;
+  return !desktop();
 }
 
 /** /api/agent/* for the board shell. The content origin gate keeps tab pages out of these. */

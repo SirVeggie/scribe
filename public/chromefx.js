@@ -17,7 +17,7 @@
    * with u_busy, and multiplying a clock by a changing speed would jump the whole pattern forward
    * or back while it eases. u_px is backing pixels per CSS pixel, so sizes are in CSS pixels.
    */
-  const HEAD = `precision mediump float;
+  const HEAD = `precision highp float;
 uniform vec2 u_res;uniform float u_time,u_phase,u_busy,u_show,u_px,u_light;uniform vec3 u_c1,u_c2,u_c3;
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);

@@ -135,6 +135,25 @@ test("an added account's folder links the shared folders and copies settings; re
   }
 });
 
+test("an account folder whose links lead nowhere (copied from another machine) is linked to the default folder again", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "scribe-acc-relink-"));
+  try {
+    const base = path.join(root, "base");
+    fs.mkdirSync(path.join(base, "projects"), { recursive: true });
+    const dir = path.join(root, "acc");
+    fs.mkdirSync(dir);
+    fs.symlinkSync(path.join(root, "Users", "x", ".claude", "projects"), path.join(dir, "projects"), "junction");
+    fs.mkdirSync(path.join(dir, "file-history"));
+    fs.writeFileSync(path.join(dir, "file-history", "own"), "kept");
+    prepareProfile(dir, base);
+    fs.writeFileSync(path.join(dir, "projects", "t.jsonl"), "x");
+    assert.ok(fs.existsSync(path.join(base, "projects", "t.jsonl")), "transcripts land in the default folder");
+    assert.equal(fs.readFileSync(path.join(dir, "file-history", "own"), "utf8"), "kept", "a real folder is left alone");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 function pool(settings: Record<string, unknown> = {}, running: Record<string, number> = {}) {
   const provider: AccountProvider = {
     loginAccount: async () => false, accountStatus: async () => null, logoutAccount: async () => undefined,
@@ -154,6 +173,20 @@ test("with one account the pool stays out of the way", () => {
   assert.equal(p.resolve({}, null), undefined);
   assert.equal(p.combined(), null);
   assert.deepEqual(p.env(undefined), {});
+});
+
+test("an account folder saved on another machine is derived again under this data folder", () => {
+  const foreign = String.raw`C:\Users\me\AppData\Local\scribe\agent\claude-accounts\acc_1`;
+  const settings: Record<string, unknown> = {
+    claudeAccounts: { accounts: [{ id: "acc_1", dir: foreign, email: "a@x", addedAt: 1 }, { id: "../x", dir: "/tmp/x", addedAt: 2 }], use: "acc_1", picked: {} },
+  };
+  const p = pool(settings);
+  const dir = path.join(os.tmpdir(), "agent", "claude-accounts", "acc_1");
+  assert.equal(p.dir("acc_1"), dir);
+  assert.deepEqual(p.ids(), ["acc_1"], "an id that is no folder name is dropped");
+  assert.equal(p.use, "acc_1");
+  assert.deepEqual((settings.claudeAccounts as { accounts: Array<{ dir: string }> }).accounts.map((a) => a.dir), [dir], "saved back");
+  if (process.platform !== "win32") assert.throws(() => prepareProfile(foreign), /not an absolute path/, "made nowhere: Linux reads it as a relative path");
 });
 
 test("chats keep their account while warm, move after an hour idle, and follow a pinned account", () => {

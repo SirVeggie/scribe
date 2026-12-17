@@ -4,24 +4,30 @@
 //! injected key script ever sees them. WebView2 raises AcceleratorKeyPressed for the whole
 //! webview before any frame does, so the shortcuts are caught here instead, but only while focus
 //! is in such an embed (the shell reports it through `key_focus`). The board and Scribe's page
-//! frames get first refusal, as in a browser: pages that use a shortcut keep it, and the key
-//! script forwards the rest. Keys a browser keeps for itself are caught here everywhere.
+//! frames get first refusal, as in a browser: pages that use a shortcut keep it, and the key script
+//! forwards the rest. Keys a browser keeps for itself are caught here everywhere.
+//!
+//! On Linux, CEF's (patched, see vendor/tauri-runtime-cef) pre-key hook does the same, and also
+//! takes the keys Chrome style CEF would run itself before the page sees them (#1105): its Ctrl+W
+//! closed the browser and left the window black.
 
 use tauri::WebviewWindow;
+#[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2Controller, ICoreWebView2Profile2, ICoreWebView2_13,
     COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE, COREWEBVIEW2_KEY_EVENT_KIND,
     COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS,
 };
+#[cfg(windows)]
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
     ClearBrowsingDataCompletedHandler, ZoomFactorChangedEventHandler,
 };
 use std::sync::Mutex;
+#[cfg(windows)]
 use windows::core::{w, Interface};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_F5, VK_MENU, VK_SHIFT,
-};
+#[cfg(windows)]
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
 
 use crate::{layout, KeyBinding};
 
@@ -31,7 +37,7 @@ enum Shortcut {
     /// Board actions the page runs through `window.scribeShortcut`. Ctrl+Shift+T reopens the
     /// last closed tab; Ctrl+Z stays with the page for text undo.
     Board(String),
-    /// F5 / Ctrl+R: drop WebView2's HTTP cache, then reload, so embedded sites are not stale.
+    /// F5 / Ctrl+R: drop the webview's HTTP cache, then reload, so embedded sites are not stale.
     /// In an embed only that frame reloads.
     Reload,
 }
@@ -53,6 +59,7 @@ fn embed_focused(label: &str) -> bool {
 
 /// Keys a browser keeps from pages (tabs, windows, reload), and the app's own window key.
 /// Everything else reaches the focused frame first unless that frame is an embed.
+#[cfg(any(windows, test))]
 fn reserved(shortcut: &Shortcut) -> bool {
     match shortcut {
         Shortcut::Compact | Shortcut::Reload => true,
@@ -80,9 +87,11 @@ fn known_bindings(bindings: Vec<KeyBinding>) -> Vec<KeyBinding> {
     bindings.into_iter().filter(|b| NATIVE_ACTIONS.contains(&b.action.as_str())).collect()
 }
 
+// Windows virtual keys, which public/keymap.js sends on every platform.
 const VK_TAB: u32 = 0x09;
 const VK_PRIOR: u32 = 0x21;
 const VK_NEXT: u32 = 0x22;
+const VK_F5: u32 = 0x74;
 const VK_OEM_COMMA: u32 = 0xBC;
 
 fn shortcut_for(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Shortcut> {
@@ -91,7 +100,7 @@ fn shortcut_for(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Shortcut
 
 fn shortcut_in(map: Option<&[KeyBinding]>, key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Shortcut> {
     // Reload and Compact are the shell's own and can't be remapped (public/keymap.js keeps them free).
-    if !alt && (key == u32::from(VK_F5.0) || (ctrl && key == u32::from(b'R'))) {
+    if !alt && (key == VK_F5 || (ctrl && key == u32::from(b'R'))) {
         return Some(Shortcut::Reload);
     }
     if ctrl && shift && !alt && key == u32::from(b'M') {
@@ -145,10 +154,12 @@ fn repeats(shortcut: &Shortcut) -> bool {
     matches!(shortcut, Shortcut::Board(action) if action == "next-tab" || action == "prev-tab")
 }
 
+#[cfg(windows)]
 fn pressed(key: u16) -> bool {
     unsafe { GetKeyState(key as i32) < 0 }
 }
 
+#[cfg(windows)]
 /// Drop the HTTP cache (disk + memory), then reload. A plain Reload reuses cached embed HTML.
 /// `reload` runs once the cache is gone (or could not be dropped).
 unsafe fn reload_dropping_http_cache(controller: &ICoreWebView2Controller, reload: impl Fn(&ICoreWebView2) + Clone + 'static) {
@@ -160,6 +171,7 @@ unsafe fn reload_dropping_http_cache(controller: &ICoreWebView2Controller, reloa
     }
 }
 
+#[cfg(windows)]
 unsafe fn drop_http_cache_then(core: ICoreWebView2, reload: impl Fn(&ICoreWebView2) + Clone + 'static) -> windows::core::Result<()> {
     let after_disk = core.clone();
     let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |_| {
@@ -176,6 +188,7 @@ unsafe fn drop_http_cache_then(core: ICoreWebView2, reload: impl Fn(&ICoreWebVie
         .ClearBrowsingData(COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE, &handler)
 }
 
+#[cfg(windows)]
 unsafe fn clear_memory_cache_then(core: ICoreWebView2, reload: impl Fn(&ICoreWebView2) + 'static) -> windows::core::Result<()> {
     let to_reload = core.clone();
     let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, _| {
@@ -185,7 +198,7 @@ unsafe fn clear_memory_cache_then(core: ICoreWebView2, reload: impl Fn(&ICoreWeb
     core.CallDevToolsProtocolMethod(w!("Network.clearBrowserCache"), w!("{}"), &handler)
 }
 
-/// Run a board action in the shell, outside the WebView2 callback.
+/// Run a board action in the shell, outside the webview's key callback.
 fn run_board_action(window: &WebviewWindow, action: &str) {
     let window = window.clone();
     let script = format!("window.scribeShortcut && window.scribeShortcut({action:?})");
@@ -194,6 +207,7 @@ fn run_board_action(window: &WebviewWindow, action: &str) {
     });
 }
 
+#[cfg(windows)]
 pub fn install(window: &WebviewWindow) {
     let target = window.clone();
     let _ = window.with_webview(move |webview| unsafe {
@@ -263,6 +277,84 @@ pub fn install(window: &WebviewWindow) {
     });
 }
 
+/// Chords Chrome style CEF runs from its own accelerator table before the page sees them: close the
+/// tab (which destroys the browser and leaves the window black) or window, quit, new tab or window,
+/// reopen, and switch tabs. They never reach the board's key listener, so the shell takes them here
+/// whatever they are bound to, and runs the board action bound to them, if any.
+#[cfg(any(target_os = "linux", test))]
+fn chrome_reserved(key: u32, ctrl: bool, shift: bool, alt: bool) -> bool {
+    if !ctrl || alt {
+        return false;
+    }
+    if key == VK_TAB || key == VK_PRIOR || key == VK_NEXT {
+        return !shift || key == VK_TAB;
+    }
+    match u8::try_from(key) {
+        Ok(b'W' | b'T' | b'N') => true,
+        Ok(b'Q') => shift,
+        _ => false,
+    }
+}
+
+/// What the shell does with a key before CEF hands it to the page; true swallows it.
+#[cfg(any(target_os = "linux", test))]
+enum Linux {
+    /// Let the page (and Chrome, for keys it doesn't reserve) have it.
+    Pass,
+    /// Swallow it and do nothing (a repeat, or a Chrome key with no board action).
+    Swallow,
+    Run(Shortcut),
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_key(map: Option<&[KeyBinding]>, in_embed: bool, key: u32, ctrl: bool, shift: bool, alt: bool, repeat: bool) -> Linux {
+    let shortcut = shortcut_in(map, key, ctrl, shift, alt);
+    let take = match &shortcut {
+        // Chrome reloads the page itself; an embed reloads only its frame, through the board.
+        Some(Shortcut::Reload) => in_embed,
+        // The board's own listener never sees keys in a cross-origin embed.
+        Some(_) if in_embed => true,
+        Some(Shortcut::Compact) => true,
+        _ => chrome_reserved(key, ctrl, shift, alt),
+    };
+    match shortcut {
+        _ if !take => Linux::Pass,
+        Some(shortcut) if !repeat || repeats(&shortcut) => Linux::Run(shortcut),
+        _ => Linux::Swallow,
+    }
+}
+
+#[cfg(target_os = "linux")]
+static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+/// Catch the shell's keys in every window's webview, ahead of the page and of Chrome's accelerators.
+#[cfg(target_os = "linux")]
+pub fn install(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let _ = APP.set(app.clone());
+    tauri_runtime_cef::set_pre_key_hook(|event| {
+        let Ok(key) = u32::try_from(event.key) else { return false };
+        let in_embed = embed_focused(event.label);
+        let map = KEY_MAP.lock().unwrap().clone();
+        let shortcut = match linux_key(map.as_deref(), in_embed, key, event.ctrl, event.shift, event.alt, event.repeat) {
+            Linux::Pass => return false,
+            Linux::Swallow => return true,
+            Linux::Run(shortcut) => shortcut,
+        };
+        let label = event.label.to_owned();
+        // Off the CEF UI thread: window getters called there outside the event loop deadlock.
+        std::thread::spawn(move || {
+            let Some(window) = APP.get().and_then(|app| app.get_webview_window(&label)) else { return };
+            match shortcut {
+                Shortcut::Reload => run_board_action(&window, "reload-frame"),
+                Shortcut::Compact => layout::toggle_compact(&window),
+                Shortcut::Board(action) => run_board_action(&window, &action),
+            }
+        });
+        true
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,7 +373,7 @@ mod tests {
         }
         assert!(reserved_key(b'T', true));
         assert!(reserved(&shortcut_for(VK_TAB, true, false, false).unwrap()));
-        assert!(reserved(&shortcut_for(u32::from(VK_F5.0), false, false, false).unwrap()));
+        assert!(reserved(&shortcut_for(VK_F5, false, false, false).unwrap()));
     }
 
     #[test]
@@ -311,5 +403,40 @@ mod tests {
         assert!(embed_focused("a") && !embed_focused("b"));
         set_embed_focus("a", false);
         assert!(!embed_focused("a"));
+    }
+
+    #[test]
+    fn chrome_keys_never_reach_chrome_on_linux() {
+        let run = |key: u32, shift: bool, repeat: bool| linux_key(None, false, key, true, shift, false, repeat);
+        assert!(matches!(run(u32::from(b'W'), false, false), Linux::Run(Shortcut::Board(a)) if a == "close-tab"));
+        assert!(matches!(run(u32::from(b'T'), true, false), Linux::Run(Shortcut::Board(a)) if a == "reopen"));
+        assert!(matches!(run(VK_TAB, true, false), Linux::Run(Shortcut::Board(a)) if a == "prev-tab"));
+        // Close window and quit have no board action, but must not reach Chrome either.
+        assert!(matches!(run(u32::from(b'W'), true, false), Linux::Swallow));
+        assert!(matches!(run(u32::from(b'Q'), true, false), Linux::Swallow));
+        // Held keys run once, except tab cycling.
+        assert!(matches!(run(u32::from(b'W'), false, true), Linux::Swallow));
+        assert!(matches!(run(VK_TAB, false, true), Linux::Run(_)));
+        // The page keeps keys Chrome doesn't reserve; Chrome reloads by itself.
+        assert!(matches!(run(u32::from(b'K'), false, false), Linux::Pass));
+        assert!(matches!(run(u32::from(b'A'), false, false), Linux::Pass));
+        assert!(matches!(run(u32::from(b'R'), false, false), Linux::Pass));
+        assert!(matches!(run(u32::from(b'M'), true, false), Linux::Run(Shortcut::Compact)));
+    }
+
+    #[test]
+    fn embeds_get_every_shortcut_natively_on_linux() {
+        let run = |key: u8, shift: bool| linux_key(None, true, u32::from(key), true, shift, false, false);
+        assert!(matches!(run(b'K', false), Linux::Run(Shortcut::Board(a)) if a == "agent-dock"));
+        assert!(matches!(run(b'R', false), Linux::Run(Shortcut::Reload)));
+        assert!(matches!(run(b'A', false), Linux::Pass));
+    }
+
+    #[test]
+    fn a_remapped_chrome_key_still_stays_away_from_chrome() {
+        let map = known_bindings(vec![KeyBinding { action: "palette".into(), key: u32::from(b'W'), ctrl: true, shift: false, alt: false }]);
+        assert!(matches!(linux_key(Some(&map), false, u32::from(b'W'), true, false, false, false), Linux::Run(Shortcut::Board(a)) if a == "palette"));
+        // Ctrl+T unbound: swallowed, so Chrome opens no tab.
+        assert!(matches!(linux_key(Some(&map), false, u32::from(b'T'), true, false, false, false), Linux::Swallow));
     }
 }

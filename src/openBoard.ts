@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { dataDir } from "./config.js";
+import { displayEnv } from "./display.js";
 
 /** Written by the desktop app on every launch; its setting decides where agents open the board. */
 type DesktopRegistration = { exe?: unknown; openFromAgents?: unknown };
@@ -31,10 +32,11 @@ function desktopExe(): string | null {
 
 /** The default browser. A headless Linux box has none: the board is reached through a paired device (#909). */
 function openBrowser(url: string): void {
-  if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) return;
+  const display = displayEnv();
+  if (!display) return;
   const [command, args] =
     process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
-  quiet(spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true }));
+  quiet(spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true, env: { ...process.env, ...display } }));
 }
 
 /** A missing opener is not worth an uncaught error. */

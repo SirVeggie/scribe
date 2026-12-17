@@ -130,7 +130,7 @@
     offers: { label: "Offer MCP servers and plugins", hint: "Servers and plugins another device has and this one doesn't are listed here to add. Nothing is installed on its own; plugins wait for review in Plugins." },
   };
   const PREF_LABELS = {
-    "scribe.theme": "Theme", "scribe.tightSmall": "Tighter small text", "scribe.uiEffects": "Interface effects",
+    "scribe.theme": "Theme", "scribe.tightSmall": "Tighter small text", "scribe.uiEffects": "Interface effects", "scribe.shaders": "Shader effects",
     "scribe.auroraEdge": "Title bar edge", "scribe.newPageBackgrounds": "New page backgrounds",
     "scribe.newPageProviderColors": "Provider colours on New page", "scribe.chromeFx": "Title bar background",
     "scribe.chromeFxWhen": "Title bar motion", "scribe.dock-appearance.v1": "Floating chat look", "scribe.workingFx": "Working thread look",

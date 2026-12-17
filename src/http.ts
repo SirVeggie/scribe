@@ -79,6 +79,7 @@ import { shellAssets } from "./shellAssets.js";
 import { editorBundle, prebuildEditorBundle } from "./editorBundle.js";
 import { appearanceRouter } from "./appearance.js";
 import { agentPortGate, identify, markAgentSocket, prepareSecrets, socketAllowed } from "./callers.js";
+import { hasDisplay, withDisplay } from "./display.js";
 import { Vault, setVault, setVaultUnavailable, vault, vaultUnavailable } from "./vault.js";
 import { pageProtected, redactAgentResponses, restoreAgentBodies, vaultRouter } from "./vaultHttp.js";
 import { markWebSocket, onWebPort } from "./webRequest.js";
@@ -506,7 +507,7 @@ export async function startHttp(): Promise<http.Server> {
   };
   const settingsSync = new SettingsSync(peers, {
     self: () => ({ id: peers.identity.id, name: peers.identity.name }),
-    relay: () => process.env.SCRIBE_HEADLESS === "1" || (process.env.SCRIBE_HEADLESS !== "0" && process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY),
+    relay: () => process.env.SCRIBE_HEADLESS === "1" || (process.env.SCRIBE_HEADLESS !== "0" && !hasDisplay()),
     read: () => cleanState(store.readMetaJson("settingsSync")),
     write: (state) => store.writeMetaJson("settingsSync", state),
     settings: () => store.readAppearance(),
@@ -2110,6 +2111,7 @@ export async function startHttp(): Promise<http.Server> {
     store.updateSpace(req.params.sid, { name: req.body?.name, color: req.body?.color, home: req.body?.home, lens: req.body?.lens })
   ));
   app.post("/api/spaces/:sid/switch", spaceRoute((req) => store.switchSpace(req.params.sid)));
+  app.post("/api/spaces/:sid/tabs", spaceRoute((req) => store.moveTabToSpace(String(req.body?.tab ?? ""), req.params.sid)));
   app.post("/api/spaces/:sid/move", spaceRoute((req) => store.moveSpace(req.params.sid, Number(req.body?.index))));
   app.delete("/api/spaces/:sid", spaceRoute((req) => store.deleteSpace(req.params.sid)));
 
@@ -2845,7 +2847,7 @@ export async function startHttp(): Promise<http.Server> {
       if (!fs.statSync(folder).isDirectory()) throw new Error("folder not found");
       const command = process.platform === "win32" ? "explorer.exe" : process.platform === "darwin" ? "open" : "xdg-open";
       // The user clicked to see this folder window; keep Explorer visible.
-      const child = spawn(command, [folder], { stdio: "ignore", detached: true, windowsHide: false });
+      const child = spawn(command, [folder], { stdio: "ignore", detached: true, windowsHide: false, env: withDisplay() });
       child.once("error", err => { if (!res.headersSent) res.status(500).json({ error: err.message }); });
       child.once("spawn", () => { child.unref(); res.json({ ok: true }); });
     } catch (err) {

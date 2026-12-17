@@ -216,6 +216,91 @@ html.tight-small .agent-pane {
   mask-image: linear-gradient(to bottom, transparent, #000 14px);
 }
 
+/* ----- find in thread (#1097) ----- */
+.ag-find {
+  order: 99;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ag-find-box {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ag-find-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 32px 0 8px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  outline: none;
+}
+
+.ag-find-input:focus {
+  border-color: var(--accent);
+}
+
+.ag-find-input.bad {
+  border-color: var(--danger);
+}
+
+.ag-find-box > .ag-find-regex {
+  position: absolute;
+  right: 3px;
+  width: 24px;
+  height: 22px;
+  border-radius: 4px;
+}
+
+.ag-find-re {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+}
+
+.ag-find-regex[aria-pressed="true"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.ag-find-count {
+  padding: 0 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-find-up {
+  transform: rotate(-90deg);
+}
+
+.ag-find-down {
+  transform: rotate(90deg);
+}
+
+::highlight(ag-find) {
+  background-color: color-mix(in srgb, #f5c542 35%, transparent);
+  color: inherit;
+}
+
+::highlight(ag-find-current) {
+  background-color: #f5a524;
+  color: #111;
+}
+
 .ag-thead-top {
   display: flex;
   align-items: center;
@@ -970,6 +1055,7 @@ html.tight-small .agent-pane {
   padding: 0 4px 0 11px;
   border-bottom: 1px solid var(--border);
   background: rgba(var(--lift-rgb), 0.04);
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -3492,6 +3578,57 @@ html.fx-off .ag-slash { transition: none; }
   align-self: stretch;
 }
 
+/* The thread search with its own clear button, which covers the field's whole right end (#1096). */
+.ag-search {
+  position: relative;
+  display: flex;
+}
+
+.ag-search input[type="search"] {
+  padding-right: 30px;
+}
+
+.ag-search input[type="search"]::-webkit-search-cancel-button {
+  display: none;
+}
+
+.ag-search-clear {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 30px;
+  height: auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 0 7px 7px 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ag-search-clear:hover {
+  color: var(--text);
+}
+
+/* Drawn here rather than with the close icon, for a heavier stroke. */
+.ag-search-clear::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 1.5l7 7M8.5 1.5l-7 7' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 1.5l7 7M8.5 1.5l-7 7' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.ag-search input:placeholder-shown + .ag-search-clear {
+  display: none;
+}
+
 .ag-seg {
   display: flex;
   gap: 3px;
@@ -3517,6 +3654,20 @@ html.fx-off .ag-slash { transition: none; }
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Archived: a rarely used filter, kept to its icon. */
+.ag-seg .ag-seg-btn.icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+}
+
+.ag-seg-btn.icon svg {
+  width: 13px;
+  height: 13px;
 }
 
 .ag-seg-btn.on {
@@ -3640,6 +3791,19 @@ html.fx-off .ag-slash { transition: none; }
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+}
+
+.ag-list-tools-label {
+  font-size: 11.5px;
+  color: var(--muted);
+  padding-left: 4px;
+}
+
+.ag-list-tools .ag-search-rank .select-button {
+  height: 21px;
+  padding: 0 6px 0 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
 }
 
 .ag-menu-tools {
@@ -6228,6 +6392,7 @@ span.ag-usage {
   opacity: 0.6;
   text-align: right;
   padding-right: 8px;
+  -webkit-user-select: none;
   user-select: none;
   font-size: 11px;
 }
@@ -6987,7 +7152,7 @@ span.ag-usage {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.ag-secret-value.blurred { filter: blur(4px); user-select: none; }
+.ag-secret-value.blurred { filter: blur(4px); -webkit-user-select: none; user-select: none; }
 /* Inline kit components use the same card chrome as questions and settings. */
 .ag-component-body { position: relative; }
 .ag-component-body iframe { display: block; width: 100%; border: 0; background: var(--bg); }

@@ -89,10 +89,22 @@
     m.travel = m.length - m.thumbSize;
   }
 
+  const apart = (a, b) => a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right;
+
+  // Off screen, or scrolled out of the surface holding it. Scrolling a long chat measures every surface in it
+  // each frame, and the code blocks out of view cost ~30 ms a frame with 200 of them (#1099).
+  function outside(rect, el) {
+    if (apart(rect, { left: 0, top: 0, right: innerWidth, bottom: innerHeight })) return true;
+    for (let up = el.parentElement; up; up = up.parentElement) {
+      if (surfaces.has(up)) return apart(rect, up.getBoundingClientRect());
+    }
+    return false;
+  }
+
   // Reads only: layout stays clean until every surface is measured and hit-tested.
   function measure(el, state) {
     const rect = el.getBoundingClientRect();
-    state.visible = Boolean(rect.width && rect.height) && !el.closest('[inert]');
+    state.visible = Boolean(rect.width && rect.height) && !outside(rect, el) && !el.closest('[inert]');
     if (!state.visible) return false;
     const style = getComputedStyle(el);
     const clip = { left: Math.max(0, rect.left), top: Math.max(0, rect.top),

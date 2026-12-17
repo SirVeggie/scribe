@@ -1204,7 +1204,8 @@ class PiSession implements ProviderSession {
           if (!content && !structured) return undefined;
           return { content: content ?? event.content, ...(event.structuredContent !== undefined ? { structuredContent: structured ?? event.structuredContent } : {}) };
         });
-        // These bracket a logical provider call, not each SDK transport retry.
+        // The payload hook fires once per logical call; the response hook fires per transport
+        // attempt (Pi 1.10+), so the last write is the response the reply came from.
         // Never retain the payload, headers, credentials or response body.
         api.on("before_provider_request", (_event, ctx) => this.observePayload(ctx.model));
         api.on("after_provider_response", () => {

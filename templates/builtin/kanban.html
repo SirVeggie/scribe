@@ -180,6 +180,7 @@
     gap: 6px;
     padding: 10px 8px 8px 10px;
     cursor: grab;
+    -webkit-user-select: none;
     user-select: none;
   }
   .col-title, .col-title-input {
@@ -334,6 +335,7 @@
     padding: 9px 10px 8px;
     box-shadow: var(--depth);
     cursor: pointer;
+    -webkit-user-select: none;
     user-select: none;
     touch-action: manipulation;
     -webkit-touch-callout: none;
@@ -367,7 +369,7 @@
     border: 1px dashed var(--accent);
     border-radius: 11px;
   }
-  body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }
+  body.dragging, body.dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
   /* Scroll anchoring would undo each slot move near the top edge (the anchor card shifts), so the
      slot ping-pongs past the same cards every frame while auto-scrolling up. */
   body.dragging .cards, body.dragging #board { overflow-anchor: none; }
@@ -702,6 +704,8 @@
     line-height: 1;
   }
   .combo-clear:hover { color: var(--text); background: rgba(255, 255, 255, .08); }
+  /* WebKit draws today's date in an empty date field, which reads as a set value. */
+  .field.date-empty:not(:focus), .field.date-empty:not(:focus)::-webkit-datetime-edit { color: transparent; }
   .select-list .avatar { margin-left: 0; width: 20px; height: 20px; }
   .select-list .assign-new { color: var(--muted); }
   .select-list .assign-new b { color: var(--text); font-weight: 600; }
@@ -766,7 +770,7 @@
   .checklist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
   .checklist li { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 8px; }
   .checklist li:hover { background: rgba(255, 255, 255, .04); }
-  .checklist li span { flex: 1; min-width: 0; word-break: break-word; cursor: pointer; user-select: none; }
+  .checklist li span { flex: 1; min-width: 0; word-break: break-word; cursor: pointer; -webkit-user-select: none; user-select: none; }
   .checklist .ck-edit { flex: 1; min-width: 0; padding: 3px 8px; }
   .checklist li.done span { color: var(--muted); text-decoration: line-through; }
   .checklist .x { visibility: hidden; color: var(--muted); padding: 0 6px; }
@@ -3472,6 +3476,8 @@
     fillSelect(mPriority, PRIORITIES.map(function (p, i) { return [String(i), p]; }), c.priority);
     if (document.activeElement !== mDue) mDue.value = str(c.due);
     if (document.activeElement !== mScheduled) mScheduled.value = localDateTime(c.scheduledAt);
+    markDateEmpty(mDue);
+    markDateEmpty(mScheduled);
     $("mScheduledClear").classList.toggle("hidden", !c.scheduledAt);
     if (document.activeElement !== mAssignee) mAssignee.value = str(c.assignee);
     $("mAssigneeClear").classList.toggle("hidden", !str(c.assignee).trim());
@@ -4284,11 +4290,17 @@
     var p = Number(mPriority.value) || 0;
     updateCard(openId, function (x) { x.priority = p; return x; });
   });
+  function markDateEmpty(input) { input.classList.toggle("date-empty", !input.value); }
+  [mDue, mScheduled].forEach(function (input) {
+    input.addEventListener("input", function () { markDateEmpty(input); });
+  });
   mDue.addEventListener("change", function () {
     var v = mDue.value;
+    markDateEmpty(mDue);
     updateCard(openId, function (x) { if (v) x.due = v; else delete x.due; return x; });
   });
   mScheduled.addEventListener("change", function () {
+    markDateEmpty(mScheduled);
     if (mScheduled.validity.badInput || !mScheduled.validity.valid) return;
     var time = mScheduled.value ? new Date(mScheduled.value).getTime() : null;
     if (time !== null && (!isFinite(time) || time <= 0)) return;
@@ -4297,6 +4309,7 @@
   $("mScheduledClear").addEventListener("click", function (e) {
     e.preventDefault();
     mScheduled.value = "";
+    markDateEmpty(mScheduled);
     updateCard(openId, function (x) { delete x.scheduledAt; return x; });
   });
   // ---------- assignee combobox ----------

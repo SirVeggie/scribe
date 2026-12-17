@@ -4,7 +4,7 @@ import path from "node:path";
 import { log } from "../log.js";
 import { claudeBillingSource, claudePlanSnapshot } from "./claudeUsage.js";
 import {
-  DEFAULT_ACCOUNT, accountScore, accountsRoot, cleanAccountsState, combineLimits, pickAccount, planLabel, planWeight,
+  DEFAULT_ACCOUNT, accountDir, accountScore, accountsRoot, cleanAccountsState, combineLimits, pickAccount, planLabel, planWeight,
   moveLogin, prepareProfile, readAccountProfile, removeProfile, swapLogin, type ClaudeAccount, type ClaudeAccountsState, type PickCandidate,
 } from "./claudeAccounts.js";
 import { livePlanLimits, nextRefreshAt } from "./planLimits.js";
@@ -81,9 +81,12 @@ export class ClaudeAccountPool {
   lastError: string | null = null;
 
   constructor(private deps: PoolDeps) {
-    this.state = cleanAccountsState(deps.getSetting("claudeAccounts", null));
-    const saved = deps.getSetting<Record<string, PlanLimits>>("claudeAccountLimits", {});
-    this.limits = Object.fromEntries(Object.entries(saved).filter(([id]) => this.state.accounts.some((a) => a.id === id)));
+    const saved = cleanAccountsState(deps.getSetting("claudeAccounts", null));
+    // Each folder is derived again: a data folder copied from Windows keeps C:\Users\..., which Linux reads as a relative path.
+    this.state = cleanAccountsState({ ...saved, accounts: saved.accounts.filter((a) => /^[\w-]+$/.test(a.id)).map((a) => ({ ...a, dir: accountDir(deps.dataDir, a.id) })) });
+    if (JSON.stringify(this.state) !== JSON.stringify(saved)) this.save();
+    const savedLimits = deps.getSetting<Record<string, PlanLimits>>("claudeAccountLimits", {});
+    this.limits = Object.fromEntries(Object.entries(savedLimits).filter(([id]) => this.state.accounts.some((a) => a.id === id)));
     if (!deps.offline) {
       for (const a of this.state.accounts) this.schedule(a.id, 5_000);
       this.sweepFolders();
@@ -133,6 +136,10 @@ export class ClaudeAccountPool {
   env(id: string | undefined): Record<string, string> {
     const acc = this.account(id);
     if (!acc?.dir) return {};
+    if (!path.isAbsolute(acc.dir)) {
+      log(`Claude account folder ${acc.dir} is not an absolute path; the session runs on the default account`);
+      return {};
+    }
     try {
       prepareProfile(acc.dir);
     } catch (err) {
@@ -332,6 +339,10 @@ export class ClaudeAccountPool {
   refresh(id: string): Promise<void> {
     const acc = this.account(id);
     if (!acc?.dir || this.deps.offline) return Promise.resolve();
+    if (!path.isAbsolute(acc.dir)) {
+      log(`Claude account folder ${acc.dir} is not an absolute path; its usage is not read`);
+      return Promise.resolve();
+    }
     const running = this.fetching.get(id);
     if (running) return running;
     const since = Date.now() - (this.fetchedAt.get(id) ?? 0);
@@ -397,7 +408,7 @@ export class ClaudeAccountPool {
     const abort = new AbortController();
     this.addAbort = abort;
     const id = `acc_${crypto.randomBytes(5).toString("hex")}`;
-    const dir = path.join(accountsRoot(this.deps.dataDir), id);
+    const dir = accountDir(this.deps.dataDir, id);
     prepareProfile(dir);
     this.adding = id;
     this.addRemote = Boolean(options.remote);

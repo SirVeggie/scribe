@@ -257,6 +257,8 @@ export type Thread = {
   archived: boolean;
   /** Archived because this page or folder (its scope) was deleted (#1036): restoring it unarchives the thread. */
   archivedWith?: string;
+  /** When it was last archived; the Archived list orders by this or activityAt, whichever is newer. */
+  archivedAt?: number;
   createdAt: number;
   updatedAt: number;
   /** Last user message or finished turn; drives list order. */

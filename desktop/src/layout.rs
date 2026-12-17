@@ -285,6 +285,16 @@ pub fn push_state<R: Runtime>(window: &WebviewWindow<R>) {
 }
 
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
+    #[cfg(target_os = "linux")]
+    match event {
+        WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            if let Some(webview) = window.get_webview_window(window.label()) {
+                crate::monitor_zoom::follow(&webview, false);
+            }
+        }
+        WindowEvent::Destroyed => crate::monitor_zoom::forget(window.label()),
+        _ => {}
+    }
     #[cfg(windows)]
     if matches!(event, WindowEvent::Destroyed) {
         crate::embeds::forget_window(window.app_handle(), window.label());
@@ -302,7 +312,11 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
         return;
     }
     if matches!(event, WindowEvent::Destroyed) {
-        // The main window is gone for good (not hidden in the tray): its pages' windows go with it.
+        // Let go in the tray: its pages' windows stay, and the window is built again from there.
+        if crate::tray::take_unloading() {
+            return;
+        }
+        // The main window is gone for good: its pages' windows go with it.
         for (label, child) in window.webview_windows() {
             if label.starts_with(CHILD_PREFIX) {
                 let _ = child.close();
@@ -329,6 +343,7 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
             if state(&webview).close_to_tray() {
                 api.prevent_close();
                 let _ = webview.hide();
+                crate::tray::hidden(webview.app_handle());
                 push_state(&webview);
             }
         }
@@ -410,6 +425,10 @@ fn default_compact<R: Runtime>(window: &WebviewWindow<R>) -> Rect {
             height: COMPACT_SIZE.1 as u32,
         };
     };
+    // On Linux the board is zoomed to the monitor's scale (monitor_zoom.rs), so its compact size grows with it.
+    #[cfg(target_os = "linux")]
+    let scale = monitor.scale_factor() * crate::monitor_zoom::zoom(&monitor);
+    #[cfg(not(target_os = "linux"))]
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
     let width = (COMPACT_SIZE.0 * scale) as u32;

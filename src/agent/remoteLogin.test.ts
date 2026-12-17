@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { deviceCodeFromOutput, loginUrlFromOutput } from "./providers/codex.js";
 import { printedLoginUrl } from "./providers/claude.js";
 
@@ -31,13 +34,41 @@ test("claude auth login: the printed URL once its line has ended", () => {
   assert.equal(printedLoginUrl("Opening browser to sign in…\n"), null);
 });
 
-test("a login is from away for a paired device, the web listener, or a Linux daemon with no display (#1069)", async () => {
+test("a login is from away for a paired device, the web listener, or a daemon with no desktop session (#1069, #1101)", async () => {
   const { loginFromAway } = await import("./routes.js");
-  const desktop = { DISPLAY: ":0" };
-  assert.equal(loginFromAway({}, "win32", {}), false);
-  assert.equal(loginFromAway({}, "linux", desktop), false);
-  assert.equal(loginFromAway({}, "linux", { WAYLAND_DISPLAY: "wayland-0" }), false);
-  assert.equal(loginFromAway({ device: "d1" }, "win32", {}), true);
-  assert.equal(loginFromAway({ web: true }, "linux", desktop), true);
-  assert.equal(loginFromAway({}, "linux", {}), true);
+  assert.equal(loginFromAway({}, () => true), false);
+  assert.equal(loginFromAway({ device: "d1" }, () => true), true);
+  assert.equal(loginFromAway({ web: true }, () => true), true);
+  assert.equal(loginFromAway({}, () => false), true);
+});
+
+test("a Linux daemon started before the desktop finds its Wayland or X socket (#1101)", async () => {
+  const { displayEnv } = await import("../display.js");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "scribe-display-"));
+  const runtime = path.join(root, "run");
+  const x11 = path.join(root, "x11");
+  fs.mkdirSync(runtime);
+  fs.mkdirSync(x11);
+  // Plain files stand in for the sockets: the stat says which are sockets and who owns them.
+  const owners = new Map<string, number>();
+  const stat = (file: string) => ({ isSocket: () => owners.has(file), uid: owners.get(file) ?? 0 });
+  const socket = (file: string, uid: number) => {
+    fs.writeFileSync(file, "");
+    owners.set(file, uid);
+  };
+  try {
+    assert.deepEqual(displayEnv({}, "win32"), {});
+    assert.deepEqual(displayEnv({ DISPLAY: ":0" }, "linux", { runtime, x11, uid: 1000, stat }), { DISPLAY: ":0" });
+    assert.equal(displayEnv({}, "linux", { runtime, x11, uid: 1000, stat }), null);
+    fs.writeFileSync(path.join(runtime, "wayland-1"), "not a socket");
+    assert.equal(displayEnv({}, "linux", { runtime, x11, uid: 1000, stat }), null);
+    socket(path.join(x11, "X0"), 0);
+    assert.deepEqual(displayEnv({}, "linux", { runtime, x11, uid: 1000, stat }), { DISPLAY: ":0" });
+    socket(path.join(runtime, "wayland-0"), 1000);
+    socket(path.join(x11, "X1"), 1000);
+    // Next to Wayland only the user's own X socket (Xwayland) counts.
+    assert.deepEqual(displayEnv({}, "linux", { runtime, x11, uid: 1000, stat }), { WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":1" });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

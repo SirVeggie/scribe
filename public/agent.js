@@ -27,6 +27,8 @@
     spaceLists: "scribe.agent.spaceLists",
     collapsed: "scribe.agent.collapsedGroups",
     fullSide: "scribe.agent.fullSideWidth",
+    searchRank: "scribe.agent.searchRank",
+    searchHelpers: "scribe.agent.searchHelpers",
   };
   /** What Enter on an empty composer does with a queued message while a turn runs. */
   const EMPTY_ENTER = [
@@ -56,7 +58,7 @@
     return sharedPrefs().getItem(LS.dockCompact) === "1";
   }
 
-  const LIST_FILTERS = ["here", "workspaces", "all", "archived"];
+  const LIST_FILTERS = ["here", "recent", "workspaces", "all", "archived"];
 
   /** Per space id: { filter, space } for the thread list, so each space keeps its own (#838). */
   function spaceLists() {
@@ -299,7 +301,7 @@
     listSpace: undefined,
     search: "",
     hidePageThreads: localStorage.getItem(LS.hidePage) !== "0",
-    /** The floating chat's picker keeps its own Show workers switch, starting from the sidebar's. */
+    /** The floating chat's picker keeps its own Workers switch, starting from the sidebar's. */
     dockHidePageThreads: (localStorage.getItem(LS.dockHidePage) ?? localStorage.getItem(LS.hidePage)) !== "0",
     /** Extra rows revealed per grouping key via "Show 10 more". */
     groupExtra: new Map(),
@@ -1320,6 +1322,12 @@
     return (t.pinned ? 1e15 : 0) + t.activityAt;
   }
 
+  /** When a thread last moved in the list: Archived takes its archive time when that is newer (#1096). */
+  function listTime(t) {
+    // Archived before archivedAt was kept: its last update is usually the archiving.
+    return S.filter === "archived" && t.archived ? Math.max(t.archivedAt || t.updatedAt || 0, t.activityAt) : t.activityAt;
+  }
+
   /** Title, scope label, and workspace path — same haystack the thread list search uses. */
   function threadSearchHaystack(t) {
     return `${t.title} ${scopeLabel(t.scope).text} ${workspaceDir(t) || ""}`.toLowerCase();
@@ -1427,12 +1435,40 @@
     return { score: (inMetadata ? 25 : 10) + 20 * inTitle / words.length, snippet: !inMetadata && hit ? hit.snippet : "" };
   }
 
+  /**
+   * How the thread list orders search results (#1096): by match, by match with recent activity mixed in, or by
+   * activity with title and scope matches before message-only ones.
+   */
+  const SEARCH_RANKS = [
+    { id: "match", label: "Best match", tip: "Title matches first, then scope and message matches; activity only breaks ties" },
+    { id: "mixed", label: "Match + recent", tip: "Match strength with a bonus for recent activity that halves every three days" },
+    { id: "recent", label: "Most recent", tip: "Latest activity first: title and scope matches, then threads that match only in their messages" },
+  ];
+  function searchRank() {
+    const id = localStorage.getItem(LS.searchRank);
+    return SEARCH_RANKS.some((r) => r.id === id) ? id : "match";
+  }
+  /** Whether a thread list search finds helper threads too; off by default. */
+  function searchHelpers() {
+    return localStorage.getItem(LS.searchHelpers) === "1";
+  }
+  const SEARCH_RECENT_HALF_MS = 3 * 24 * 60 * 60 * 1000;
+
   /** Prepare once and score each thread once, outside the sort comparator. */
-  function rankedThreads(threads, q) {
+  function rankedThreads(threads, q, mode = "match") {
     const query = threadQuery(q);
-    return threads.map((thread) => ({ thread, match: threadMatch(thread, query) }))
-      .filter((row) => row.match)
-      .sort((a, b) => b.match.score - a.match.score || threadRank(b.thread) - threadRank(a.thread));
+    const now = Date.now();
+    const rows = threads.map((thread) => ({ thread, match: threadMatch(thread, query) })).filter((row) => row.match);
+    if (mode === "recent") {
+      // Message-only matches (score under 25) after the rest, so a stray word in an old chat does not lead.
+      const tier = (row) => (row.match.score >= 25 ? 0 : 1);
+      return rows.sort((a, b) => tier(a) - tier(b) || b.thread.activityAt - a.thread.activityAt);
+    }
+    if (mode === "mixed") {
+      for (const row of rows) row.weight = row.match.score + 40 * 0.5 ** (Math.max(0, now - row.thread.activityAt) / SEARCH_RECENT_HALF_MS);
+      return rows.sort((a, b) => b.weight - a.weight || threadRank(b.thread) - threadRank(a.thread));
+    }
+    return rows.sort((a, b) => b.match.score - a.match.score || threadRank(b.thread) - threadRank(a.thread));
   }
 
   /** The message text that made a search find a thread; "" when its title or metadata matches. */
@@ -2139,7 +2175,7 @@
       const used = el("div", "ag-ws-used");
       const withThreads = opts.used === false || files ? [] : threadWorkspaces();
       if (withThreads.length) {
-        const usedHeading = helpHeading("Workspaces with threads", "Counts include all non-archived threads, including inactive workers and helpers nested under their parent threads. With Show workers off, a workspace containing only inactive workers can be absent from the thread list. Search for the folder path in the Workspaces thread list to find its threads, including workers, helpers, and older threads.");
+        const usedHeading = helpHeading("Workspaces with threads", "Counts include all non-archived threads, including inactive workers and helpers nested under their parent threads. With Workers off, a workspace containing only inactive workers can be absent from the thread list. Search for the folder path in the Workspaces thread list to find its threads, including workers, helpers, and older threads.");
         usedHeading.classList.add("ag-ws-used-label");
         used.append(usedHeading);
         for (const { path: dir, n } of withThreads) {
@@ -3713,7 +3749,8 @@
         this.helperOrbFx?.setProvider(s.provider);
         this.helperOrb.setAttribute("aria-label", `Model: ${modelLabel(s.provider, s.model)}`);
       }
-      this.header.replaceChildren();
+      // The find bar (#1097) stays in place, so its field keeps focus while the header redraws.
+      for (const node of [...this.header.childNodes]) if (node !== this.find?.bar) node.remove();
       const top = el("div", "ag-thead-top");
       if (this.variant === "side") {
         top.append(
@@ -4617,6 +4654,178 @@
       if (this.expanded.has(key)) this.expanded.delete(key);
       else this.expanded.add(key);
       node.classList.toggle(cls, this.expanded.has(key));
+    }
+
+    /* ----- find in thread (#1097): Ctrl+F searches the user's messages and the agent's answers ----- */
+
+    openFind() {
+      if (this.floating) return false;
+      if (!this.find) {
+        const bar = el("div", "ag-find");
+        const box = el("div", "ag-find-box");
+        const input = el("input", "ag-find-input");
+        input.type = "text";
+        input.placeholder = "Find in thread";
+        input.spellcheck = false;
+        input.setAttribute("aria-label", "Find in thread");
+        const count = el("span", "ag-find-count");
+        const regex = button(el("span", "ag-find-re", ".*"), "ag-icon-btn ag-find-regex", () => this.toggleFindRegex(), "Regular expression (Alt+X)");
+        regex.setAttribute("aria-pressed", "false");
+        const prev = button(icon("chevron", "ag-ico ag-find-up"), "ag-icon-btn", () => this.findStep(-1), "Previous match (Shift+F3)");
+        const next = button(icon("chevron", "ag-ico ag-find-down"), "ag-icon-btn", () => this.findStep(1), "Next match (F3)");
+        const close = button(icon("close"), "ag-icon-btn", () => this.closeFind(), "Close (Esc)");
+        // Clicking the toggle or the arrows keeps typing in the field.
+        for (const b of [regex, prev, next]) b.addEventListener("mousedown", (event) => event.preventDefault());
+        box.append(input, regex);
+        bar.append(box, count, prev, next, close);
+        input.addEventListener("input", () => this.runFind(true));
+        input.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            this.closeFind();
+          } else if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault();
+            this.findStep(event.shiftKey ? -1 : 1);
+          } else if (event.altKey && !event.ctrlKey && !event.metaKey && (event.code === "KeyX" || event.key.toLowerCase() === "x")) {
+            event.preventDefault();
+            this.toggleFindRegex();
+          }
+        });
+        this.find = { bar, input, count, regex, matches: [], at: -1, regex: false, timer: 0, observer: null };
+      }
+      const f = this.find;
+      if (!f.bar.isConnected) {
+        // A row the header grows below the title and scope.
+        this.header.append(f.bar);
+        f.observer = new MutationObserver(() => {
+          clearTimeout(f.timer);
+          f.timer = setTimeout(() => this.runFind(false), 150);
+        });
+        f.observer.observe(this.transcript, { childList: true, subtree: true, characterData: true });
+        this.runFind(false);
+      }
+      f.input.focus();
+      f.input.select();
+      return true;
+    }
+
+    closeFind() {
+      const f = this.find;
+      if (!f?.bar.isConnected) return;
+      f.observer?.disconnect();
+      clearTimeout(f.timer);
+      f.bar.remove();
+      f.matches = [];
+      f.at = -1;
+      paintFind();
+      this.focus();
+    }
+
+    findOpen() {
+      return Boolean(this.find?.bar.isConnected);
+    }
+
+    toggleFindRegex() {
+      const f = this.find;
+      f.regex = !f.regex;
+      f.bar.querySelector(".ag-find-regex").setAttribute("aria-pressed", String(f.regex));
+      f.input.focus();
+      this.runFind(true);
+    }
+
+    /** Matches the query in the transcript's user messages and answers (not tools or reasoning). */
+    runFind(jump) {
+      const f = this.find;
+      const query = f.input.value;
+      let pattern = null;
+      f.input.classList.remove("bad");
+      if (query) {
+        try {
+          pattern = new RegExp(f.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+        } catch {
+          f.input.classList.add("bad");
+        }
+      }
+      const old = f.matches[f.at];
+      const matches = [];
+      if (pattern) {
+        for (const node of this.transcript.querySelectorAll(".ag-user-text, .ag-turn-body > .ag-md")) {
+          const texts = [];
+          let full = "";
+          const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+          for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+            texts.push({ node: t, start: full.length });
+            full += t.data;
+          }
+          const at = (offset, end) => {
+            let i = texts.length - 1;
+            // An end offset belongs to the text node it closes, a start offset to the one it opens.
+            while (i > 0 && (end ? texts[i].start >= offset : texts[i].start > offset)) i -= 1;
+            return [texts[i].node, offset - texts[i].start];
+          };
+          pattern.lastIndex = 0;
+          for (let m = pattern.exec(full); m; m = pattern.exec(full)) {
+            if (!m[0].length) {
+              pattern.lastIndex += 1;
+              continue;
+            }
+            const range = document.createRange();
+            range.setStart(...at(m.index, false));
+            range.setEnd(...at(m.index + m[0].length, true));
+            matches.push({ range, node });
+            if (matches.length >= 5000) break;
+          }
+        }
+      }
+      f.matches = matches;
+      if (jump) {
+        // A new query starts from the first match at or below the top of the view.
+        const top = this.scroll.getBoundingClientRect().top;
+        const below = matches.findIndex((m) => m.range.getBoundingClientRect().bottom >= top && m.range.getClientRects().length);
+        f.at = matches.length ? Math.max(0, below) : -1;
+      } else {
+        // The transcript changed: stay on the same match where it still exists.
+        const same = old ? matches.findIndex((m) => m.node === old.node && m.range.startOffset === old.range.startOffset) : -1;
+        f.at = same >= 0 ? same : matches.length ? Math.min(Math.max(f.at, 0), matches.length - 1) : -1;
+      }
+      this.paintFindCount();
+      paintFind();
+      if (jump && f.at >= 0) this.revealFind();
+    }
+
+    findStep(dir) {
+      const f = this.find;
+      if (!f?.matches.length) return;
+      f.at = (f.at + dir + f.matches.length) % f.matches.length;
+      this.paintFindCount();
+      paintFind();
+      this.revealFind();
+    }
+
+    paintFindCount() {
+      const f = this.find;
+      f.count.textContent = !f.input.value ? "" : f.input.classList.contains("bad") ? "Bad pattern" : f.matches.length ? `${f.at + 1} of ${f.matches.length}` : "No results";
+    }
+
+    /** Scroll the current match into the middle of the view, opening a folded turn or long message first. */
+    revealFind() {
+      const match = this.find.matches[this.find.at];
+      if (!match) return;
+      const turn = match.node.closest(".ag-turn");
+      if (turn && !turn.classList.contains("latest") && !turn.classList.contains("open") && match.node.closest(".ag-answer-earlier")) {
+        turn.querySelector(":scope > .ag-turn-body > .ag-sum")?.click();
+      }
+      const content = match.node.closest(".ag-user-content");
+      if (content?.classList.contains("long") && !content.classList.contains("expanded")) content.querySelector(".ag-user-expand")?.click();
+      this.stopStickAnim();
+      this.stick = false;
+      const rect = match.range.getBoundingClientRect();
+      const view = this.scroll.getBoundingClientRect();
+      if (!rect.height) return;
+      if (rect.top < view.top + 40 || rect.bottom > view.bottom - 20) {
+        this.scroll.scrollTop += rect.top - view.top - (view.height - rect.height) / 2;
+      }
     }
 
     /**
@@ -6475,11 +6684,13 @@
         apBtn.append(icon("shield"), el("span", null, s.custom ? `${s.custom.name} · ${ap.label}` : ap.label));
         bar.append(apBtn);
       }
-      if (t?.effectivePermissions?.provider === s.provider) {
-        const p = t.effectivePermissions;
-        const mismatch = p.sandbox !== p.requestedSandbox || p.approval !== p.requestedApproval;
+      // Effective permissions show only when they differ from what was asked (#1108): the
+      // sandbox name on every Codex chat took composer space and wrapped the bar.
+      const perms = t?.effectivePermissions;
+      if (perms?.provider === s.provider && (perms.sandbox !== perms.requestedSandbox || perms.approval !== perms.requestedApproval)) {
+        const p = perms;
         const detail = `Filesystem: ${p.sandbox} (requested ${p.requestedSandbox}). Approvals: ${p.approval} (requested ${p.requestedApproval}). Reviewer: ${p.reviewer}. Board actions: ${p.boardActions}. Report pages: ${p.reports}. Tool availability is separate from filesystem access; provider approval still applies to page mutations.`;
-        const policy = button(`${mismatch ? "! " : ""}${p.sandbox}`, "ag-pill", (event) => placeHoverTip(event.currentTarget, noteTip(detail), 280));
+        const policy = button(`! ${p.sandbox}`, "ag-pill", (event) => placeHoverTip(event.currentTarget, noteTip(detail), 280));
         policy.setAttribute("aria-label", `Effective permissions: ${p.sandbox}`);
         policy.setAttribute("aria-description", detail);
         policy.dataset.permissions = detail;
@@ -8201,6 +8412,19 @@
   }
 
   /**
+   * Rank of each list group, lower first; ties keep the list's order (#1096). Here ranks by what is on screen;
+   * Workspaces puts the focused page's workspace first, then latest activity; All and Archived go by latest
+   * activity only (Archived: archive time when newer).
+   */
+  function groupOrder(groups) {
+    if (S.filter === "here") return groupRanker();
+    const latest = new Map([...groups].map(([key, members]) => [key, Math.max(...members.map(listTime))]));
+    const focusWs = S.filter === "workspaces" && activeTab()?.workspace ? `ws:${dirKey(activeTab().workspace)}` : null;
+    // Workspace keys are ws:<dir>; No workspace ("ws") stays last.
+    return (key) => (key === focusWs ? -1e15 : key === "ws" ? 1e15 : 0) - latest.get(key) / 1e6;
+  }
+
+  /**
    * Rank of a list group by what the user is looking at (#855), the same on every filter:
    * the focused page, its workspace, other pages on screen (split, peek), their workspaces,
    * the focused page's folders, the others' folders, Global, pages in the tab strip,
@@ -8285,10 +8509,10 @@
 
   const WORKERS_TIP = "Running workers and workers waiting for input always show. This also shows inactive threads started by a page (board workers).";
 
-  /** Show workers for the sidebar and full-window list, or (dock) the floating chat's picker. */
+  /** The Workers switch for the sidebar and full-window list, or (dock) the floating chat's picker. */
   function showWorkersToggle(changed, dock = false) {
     const key = dock ? "dockHidePageThreads" : "hidePageThreads";
-    return listSwitch("Show workers", !S[key], () => {
+    return listSwitch("Workers", !S[key], () => {
       S[key] = !S[key];
       localStorage.setItem(dock ? LS.dockHidePage : LS.hidePage, S[key] ? "1" : "0");
       if (!dock) renderLists();
@@ -8322,7 +8546,7 @@
     const MAX = 16;
     const VS = "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}";
     // u_c1..3 are the theme's effect colours (glfx.js palette); c is the base, hi a lighter highlight.
-    const FS = `precision mediump float;
+    const FS = `precision highp float;
 uniform float t;uniform vec4 rects[${MAX}];uniform int n;uniform float dpr;uniform vec3 u_c2,u_c3;
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1.,0.)),f.x),mix(h(i+vec2(0.,1.)),h(i+vec2(1.,1.)),f.x),f.y);}
@@ -8473,7 +8697,7 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
        */
       watch(host, list, fx = workingFx()) {
         host.dataset.workingFx = fx.id;
-        if (fx.kind !== "gl" || broken || !window.scribeMotion?.enabled()) {
+        if (fx.kind !== "gl" || broken || window.scribeGL?.disabled() || !window.scribeMotion?.enabled()) {
           drop(host);
           return;
         }
@@ -8618,11 +8842,28 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
     const search = oldSearch || el("input", "ag-input small");
     search.type = "search";
     search.placeholder = "Search threads";
+    // Our own clear button over the field's whole right end: the native one only reacts on its glyph (#1096).
+    let searchBox = search.parentElement?.classList.contains("ag-search") ? search.parentElement : null;
+    if (!searchBox) {
+      searchBox = el("div", "ag-search");
+      const clear = button("", "ag-search-clear", () => {
+        search.value = "";
+        search.dispatchEvent(new Event("input"));
+        search.focus();
+      }, "Clear search", false);
+      clear.tabIndex = -1;
+      // Keep the focus in the field.
+      clear.onmousedown = (event) => event.preventDefault();
+      searchBox.append(search, clear);
+    }
     search.value = S.search;
     search.oninput = () => {
+      const was = Boolean(S.search.trim());
       S.search = search.value;
       container.dataset.activeId = "";
-      container.agFill();
+      // Searching swaps the list toggles for the search settings.
+      if (was !== Boolean(S.search.trim())) renderLists();
+      else container.agFill();
       void searchMessages(S.search).then((fresh) => fresh && renderLists());
     };
     // Up and Down move a highlight through the rows; Enter opens the highlighted thread. The highlight
@@ -8662,32 +8903,34 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
     const seg = el("div", "ag-seg small");
     for (const [id, label] of [
       ["here", "Here"],
+      ["recent", "Recent"],
       ["workspaces", "Workspaces"],
       ["all", "All"],
-      ["archived", "Archived"],
+      // Rarely used: an icon only.
+      ["archived", icon("archive")],
     ]) {
+      const tip = typeof label === "string" ? undefined : "Archived threads";
       seg.append(
-        button(label, `ag-seg-btn${S.filter === id ? " on" : ""}`, () => {
+        button(label, `ag-seg-btn${S.filter === id ? " on" : ""}${typeof label === "string" ? "" : " icon"}`, () => {
           S.filter = id;
           resetShowMore();
           saveSpaceList();
           renderLists();
-        })
+        }, tip)
       );
     }
     const newBtn = button("", "ag-btn small primary ag-new", (event) => onNew(event.currentTarget));
     newBtn.append(icon("plus"), el("span", null, "New"));
     // Toolbox row above the threads: list toggles that change which rows show, or how.
     const tools = el("div", "ag-list-tools");
-    // Threads started in the active space (#260), once the user has spaces. The floating chat follows it too.
-    if (S.listSpace) {
-      tools.append(listSwitch("Space", S.spaceOnly, () => {
-        S.spaceOnly = !S.spaceOnly;
-        saveSpaceList();
-        renderLists();
-        return S.spaceOnly;
-      }, "Only threads started in this space, here and in the floating chat"));
-    }
+    const space = S.listSpace
+      ? listSwitch("Space", S.spaceOnly, () => {
+          S.spaceOnly = !S.spaceOnly;
+          saveSpaceList();
+          renderLists();
+          return S.spaceOnly;
+        }, "Only threads started in this space, here and in the floating chat")
+      : null;
     const compact = listSwitch("Compact", compactThreads(), () => {
       sharedPrefs().setItem(LS.compact, compactThreads() ? "0" : "1");
       renderLists();
@@ -8699,10 +8942,42 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
       container.agFill();
       return on;
     }, RECENT_TIP);
-    tools.append(showWorkersToggle(), compact, recent);
+    if (S.search.trim()) {
+      // While searching, the search settings take the toggles' place (#1096).
+      const rank = el("select");
+      for (const r of SEARCH_RANKS) {
+        const opt = el("option", null, r.label);
+        opt.value = r.id;
+        opt.dataset.tooltip = r.tip;
+        rank.append(opt);
+      }
+      rank.value = searchRank();
+      rank.setAttribute("aria-label", "Order results by");
+      rank.onchange = () => {
+        localStorage.setItem(LS.searchRank, rank.value);
+        container.agFill();
+      };
+      // The app's own dropdown, as elsewhere in Scribe.
+      const picker = window.createSelect ? window.createSelect(rank) : rank;
+      picker.classList.add("ag-search-rank");
+      const helpers = listSwitch("Helpers", searchHelpers(), () => {
+        localStorage.setItem(LS.searchHelpers, searchHelpers() ? "0" : "1");
+        container.agFill();
+        return searchHelpers();
+      }, "Also find helper threads, the chats another thread handed work to");
+      tools.append(el("span", "ag-list-tools-label", "Order"), picker, helpers, showWorkersToggle());
+    } else {
+      // Threads started in the active space (#260), once the user has spaces. The floating chat follows it too.
+      if (space) tools.append(space);
+      tools.append(showWorkersToggle(), compact);
+      // The Recent filter is that list already.
+      if (S.filter !== "recent") tools.append(recent);
+    }
+    // Searching: Order, Helpers, then Space (#1096).
+    if (space && S.search.trim()) tools.append(space);
     const oldTools = top.querySelector(".ag-list-tools");
     if (oldTools) window.scribeSyncChildren(oldTools, [...tools.childNodes]);
-    window.scribeSyncChildren(top, [search, seg, newBtn, oldTools || tools, ...movedBanners()]);
+    window.scribeSyncChildren(top, [searchBox, seg, newBtn, oldTools || tools, ...movedBanners()]);
     // The list and its unchanged rows stay in the page: a rebuilt row loses its hover and blinks (#407).
     const list = container.querySelector(":scope > .ag-list") || el("div", "ag-list");
     // Keep the floating scrollbar's surface class when refreshing the existing list.
@@ -8733,7 +9008,7 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
     const row = (t, label) => threadItem(t, t.id === currentId, ctx, label);
     const collect = (out) => {
       const q = S.search.trim().toLowerCase();
-      if (recentOn(recentList)) {
+      if (recentOn(recentList) && S.filter !== "recent") {
         let recent = recentThreads();
         if (q) recent = rankedThreads(recent, q).map((row) => row.thread).sort((a, b) => recentInteractionAt(b) - recentInteractionAt(a));
         // Nothing recent (or nothing matching the search): leave the section out.
@@ -8774,14 +9049,18 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
       const spaceId = spaceFilterId();
       if (spaceId) threads = threads.filter((t) => t.space === spaceId);
       // Threads with no scope at all group here too, under No workspace.
-      if (S.filter === "workspaces") threads = threads.filter((t) => workspaceDir(t) || t.scope.kind === "workspace");
+      // A search from Workspaces finds every thread; only Here keeps to its own (#1096).
+      if (S.filter === "workspaces" && !q) threads = threads.filter((t) => workspaceDir(t) || t.scope.kind === "workspace");
+      if (q && !searchHelpers()) threads = threads.filter((t) => !t.helperOf);
+      // Workers off: a search leaves out idle worker threads too, as the list does (#1096).
+      if (q && S.hidePageThreads) threads = threads.filter((t) => !t.fromPage || t.status !== "idle" || t.pinned || t.id === currentId);
       const hiddenDirs = hiddenWorkspaceKeys();
-      if (q) threads = rankedThreads(threads, q).map((row) => row.thread);
+      if (q) threads = rankedThreads(threads, q, searchRank()).map((row) => row.thread);
       // A hidden workspace's threads only come up in a search.
       else threads = threads.filter((t) => !inHiddenWorkspace(t, hiddenDirs, S.filter === "workspaces"));
       // A helper sits under the thread that started it. A search lists them like any thread.
       if (!q) threads = threads.filter((t) => !nestsUnder(t));
-      if (!q) threads.sort((a, b) => threadRank(b) - threadRank(a));
+      if (!q) threads.sort((a, b) => (b.pinned ? 1e15 : 0) + listTime(b) - (a.pinned ? 1e15 : 0) - listTime(a));
       // Archived starts with the hidden workspaces: the folders alone, to show again or delete.
       const hiddenList = S.filter === "archived" && !q ? prefs().hiddenWorkspaces || [] : [];
       if (hiddenList.length) {
@@ -8856,6 +9135,24 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
         for (const t of threads) out.push(row(t));
         return;
       }
+      // Recent: every thread in one list by activity, no groups (#1096).
+      if (S.filter === "recent") {
+        const { visible, hidden } = windowGroup(threads, { extra: S.groupExtra.get("recent") || 0, now: Date.now(), currentId: keepId, searching: false, hidePage: S.hidePageThreads });
+        const items = [];
+        for (const t of visible) {
+          items.push(row(t));
+          helperRows(t, items);
+        }
+        if (hidden) {
+          items.push(moreItem("more:recent", [visible.length ? "Show 10 more" : "Show older threads", hidden === 1 ? "1 hidden" : `${hidden} hidden`], () => {
+            S.groupExtra.set("recent", (S.groupExtra.get("recent") || 0) + LIST_PAGE);
+            ctx.fill();
+          }));
+        }
+        if (items.length) out.push(keyedBox("group-body:recent", "ag-list-group-body", items));
+        else out.push(empty(S.hidePageThreads ? "No recent threads. Worker and older threads are hidden." : "No recent threads. Older threads are hidden."));
+        return;
+      }
       const order = [];
       const groups = new Map();
       for (const t of threads) {
@@ -8866,7 +9163,7 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
         }
         groups.get(key).push(t);
       }
-      const rank = groupRanker();
+      const rank = groupOrder(groups);
       const ranks = new Map(order.map((key, i) => [key, rank(key) * 1e6 + i]));
       order.sort((a, b) => ranks.get(a) - ranks.get(b));
       const now = Date.now();
@@ -10670,6 +10967,30 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
   function views() {
     const roots = [sidebar.view, full.view, dock.view];
     return roots.flatMap((view) => view.helperView?.root.isConnected ? [view, view.helperView] : [view]);
+  }
+
+  /** Highlights every open find bar's matches (#1097); the names are page-wide, so all views paint together. */
+  function paintFind() {
+    if (!window.CSS?.highlights || typeof Highlight !== "function") return;
+    const all = [];
+    const current = [];
+    for (const view of views()) {
+      const f = view.find;
+      if (!f?.bar.isConnected) continue;
+      f.matches.forEach((m, i) => (i === f.at ? current : all).push(m.range));
+    }
+    CSS.highlights.set("ag-find", new Highlight(...all));
+    CSS.highlights.set("ag-find-current", new Highlight(...current));
+  }
+
+  /** The non-floating chat view holding focus, for Ctrl+F and F3. */
+  function findView() {
+    const active = document.activeElement;
+    for (const view of views()) {
+      const inner = view.helperView?.root.isConnected && view.helperView.root.contains(active) ? view.helperView : view;
+      if (inner.root.contains(active) && inner.root.isConnected && !inner.floating) return inner;
+    }
+    return null;
   }
 
   function renderLists() {
@@ -14525,7 +14846,20 @@ gl_FragColor=vec4(min(o.rgb,vec3(1.)),min(o.a,1.));}`;
       run(action.slice("agent-".length));
       return;
     }
+    if (event.key === "F3" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const view = findView();
+      if (view?.findOpen()) {
+        event.preventDefault();
+        view.findStep(event.shiftKey ? -1 : 1);
+      }
+      return;
+    }
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    if ((event.code === "KeyF" || String(event.key || "").toLowerCase() === "f") && !event.shiftKey) {
+      const view = findView();
+      if (view?.thread() && view.openFind()) event.preventDefault();
+      return;
+    }
     if (event.key === "ArrowUp" && !event.shiftKey && (dockFocused() || sideFocused())) {
       run("up");
     } else if (event.key === "ArrowDown" && !event.shiftKey && (S.fullOpen || dockFocused())) {

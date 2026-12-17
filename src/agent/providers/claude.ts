@@ -18,6 +18,8 @@ import { SparePool, type AgentProvider, type ProviderSession, type RunSink, type
 import { threadToken } from "../../callers.js";
 import { outputImages } from "../outputImages.js";
 import { authCommand } from "./authCommand.js";
+import { assertAbsoluteDir } from "../claudeAccounts.js";
+import { withDisplay } from "../../display.js";
 import { VaultTokenError, vault } from "../../vault.js";
 import { scrubOutput, secretInput } from "../secretRefs.js";
 
@@ -73,6 +75,9 @@ const MCP_WATCH_POLLS = 120;
 const PAGES_READ_TOOLS = ["Read", "Grep", "Glob"];
 
 const EFFORT_LABELS: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+
+/** Claude Code could not find the session to resume (its transcript is gone). */
+class SessionLostError extends Error {}
 
 /** Push-based async iterable feeding user messages into a streaming query. */
 class InputQueue implements AsyncIterable<SDKUserMessage> {
@@ -135,8 +140,9 @@ function claudeBinary(): string | null {
 
 type ClaudeAuth = { loggedIn: boolean; authMethod?: string; email?: string; apiProvider?: string; apiKeySource?: string };
 
-/** The environment for an added account's config folder (#452). */
+/** The environment for an added account's config folder (#452). A relative one would land in the working folder. */
 function accountEnv(dir: string): NodeJS.ProcessEnv {
+  assertAbsoluteDir(dir);
   return { ...process.env, CLAUDE_CONFIG_DIR: dir };
 }
 
@@ -328,7 +334,8 @@ export class ClaudeProvider implements AgentProvider {
     if (signal?.aborted) return Promise.resolve(false);
     const binary = claudeBinary();
     if (!binary) return Promise.reject(new Error("The Claude Code binary for this platform is not installed."));
-    const child = spawn(binary, ["auth", "login"], { stdio: [paste ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true, ...(dir ? { env: accountEnv(dir) } : {}) });
+    // `claude auth login` opens the browser itself: give it the desktop session a boot-started daemon lacks (#1101).
+    const child = spawn(binary, ["auth", "login"], { stdio: [paste ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true, env: withDisplay(dir ? accountEnv(dir) : process.env) });
     paste?.onChild(child);
     let output = "";
     let urlSent = false;
@@ -857,6 +864,8 @@ class ClaudeSession implements ProviderSession {
   private sessionId: string | null;
   private commandList: SlashCommand[] = [];
   private stderrTail = "";
+  /** The error a result of the current process reported, for a process that ends while starting. */
+  private resultError = "";
   private instructions = "";
   /** Streamed tool_use blocks by content index for the current message. */
   private streamTools = new Map<number, string>();
@@ -1173,7 +1182,7 @@ class ClaudeSession implements ProviderSession {
     if (this.query && this.live?.key === this.restartKey(this.thread)) {
       const existing = this.query;
       await this.queryReady;
-      if (this.query !== existing) throw new Error("Claude query closed during initialization");
+      if (this.query !== existing) throw this.startFailure();
       return existing;
     }
     this.close();
@@ -1183,6 +1192,8 @@ class ClaudeSession implements ProviderSession {
     // Another account's readings must not carry over into this one's.
     if (this.queryAccount !== this.thread.claudeAccount) this.queryLimits = claudePlanSnapshot(null, {});
     this.queryAccount = this.thread.claudeAccount;
+    this.stderrTail = "";
+    this.resultError = "";
     const options = { ...this.buildOptions(), abortController: this.abortController };
     const q = sdk.query({ prompt: this.input, options });
     this.query = q;
@@ -1199,14 +1210,24 @@ class ClaudeSession implements ProviderSession {
       this.ctx.claudeLimits?.(this.thread.id, this.queryLimits, this.queryAccount);
     })();
     await this.queryReady;
-    if (this.query !== q) throw new Error("Claude query closed during initialization");
+    if (this.query !== q) throw this.startFailure();
     return q;
+  }
+
+  /** Why the process ended while starting, from what it reported; a session it could not resume is a SessionLostError. */
+  private startFailure(): Error {
+    const detail = (this.resultError || this.stderrTail.slice(-600)).trim();
+    if (/No conversation found with session ID/i.test(detail)) return new SessionLostError(detail);
+    return new Error(detail ? `Claude Code stopped while starting: ${detail}` : "Claude Code stopped while starting");
   }
 
   private async readLoop(q: Query): Promise<void> {
     try {
       for await (const msg of q) {
         if (this.query !== q) break;
+        if (msg.type === "result" && msg.is_error) {
+          this.resultError = "errors" in msg && Array.isArray(msg.errors) && msg.errors.length ? msg.errors.join("\n") : "result" in msg ? String(msg.result ?? "") : msg.subtype;
+        }
         this.onMessage(msg);
       }
       if (this.query === q) {
@@ -1365,7 +1386,7 @@ class ClaudeSession implements ProviderSession {
       } as SDKUserMessage);
       return await done;
     } catch (err) {
-      return { status: "error", error: (err as Error).message };
+      return { status: "error", error: (err as Error).message, ...(err instanceof SessionLostError ? { sessionLost: true as const } : {}) };
     } finally {
       this.sink = null;
       this.armIdle();
